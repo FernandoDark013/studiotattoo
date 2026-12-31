@@ -1,4 +1,13 @@
-import { FormEvent, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  FormEvent,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   BarChart3,
   Boxes,
@@ -12,6 +21,7 @@ import {
   Plus,
   Settings,
   ShieldCheck,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -26,8 +36,15 @@ import {
   ToastMessage,
   ToastType,
 } from './types/studio';
+import {
+  getUserRole,
+  loadStudioExtras,
+  StudioExtrasState,
+  subscribeStudioExtras,
+} from './lib/studioStore';
 import { AuthView } from './components/AuthView';
 import { DashboardView } from './components/DashboardView';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import {
   btnPrimaryCls,
   btnSecondaryCls,
@@ -49,6 +66,9 @@ const ServicosView = lazy(() =>
 const AgendaView = lazy(() =>
   import('./components/AgendaView').then((m) => ({ default: m.AgendaView })),
 );
+const ClientesView = lazy(() =>
+  import('./components/ClientesView').then((m) => ({ default: m.ClientesView })),
+);
 const PiercingView = lazy(() =>
   import('./components/PiercingView').then((m) => ({ default: m.PiercingView })),
 );
@@ -65,15 +85,22 @@ const AutorizacoesModal = lazy(() =>
   import('./components/AutorizacoesModal').then((m) => ({ default: m.AutorizacoesModal })),
 );
 
-const NAV_ITEMS: { id: SectionId; label: string; Icon: typeof LayoutDashboard; cta?: string }[] = [
+const NAV_ITEMS: {
+  id: SectionId;
+  label: string;
+  Icon: typeof LayoutDashboard;
+  cta?: string;
+  adminOnly?: boolean;
+}[] = [
   { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
-  { id: 'caixa', label: 'Caixa', Icon: Wallet, cta: 'Novo lançamento' },
+  { id: 'caixa', label: 'Caixa', Icon: Wallet, cta: 'Novo lançamento', adminOnly: true },
   { id: 'servicos', label: 'Serviços', Icon: Paintbrush, cta: 'Novo serviço' },
   { id: 'agenda', label: 'Agenda', Icon: CalendarDays, cta: 'Novo agendamento' },
-  { id: 'piercing', label: 'Piercing', Icon: Gem, cta: 'Adicionar estoque' },
-  { id: 'materiais', label: 'Materiais', Icon: Boxes, cta: 'Adicionar material' },
+  { id: 'clientes', label: 'Clientes', Icon: Users, cta: 'Novo cliente' },
+  { id: 'piercing', label: 'Piercing', Icon: Gem, cta: 'Adicionar estoque', adminOnly: true },
+  { id: 'materiais', label: 'Materiais', Icon: Boxes, cta: 'Adicionar material', adminOnly: true },
   { id: 'relatorios', label: 'Relatórios', Icon: BarChart3 },
-  { id: 'backup', label: 'Backup', Icon: Database },
+  { id: 'backup', label: 'Backup', Icon: Database, adminOnly: true },
 ];
 
 export default function App() {
@@ -97,15 +124,17 @@ export default function App() {
 
   const [allServicos, setAllServicos] = useState<ServicoItem[]>([]);
   const [allCaixa, setAllCaixa] = useState<CaixaItem[]>([]);
-  const [proximosAgendamentos, setProximosAgendamentos] = useState<AgendaItem[]>([]);
+  const [allAgenda, setAllAgenda] = useState<AgendaItem[]>([]);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
 
   const [createSignals, setCreateSignals] = useState<Record<SectionId, number>>({
     dashboard: 0,
     caixa: 0,
     servicos: 0,
     agenda: 0,
+    clientes: 0,
     piercing: 0,
     materiais: 0,
     relatorios: 0,
@@ -165,10 +194,41 @@ export default function App() {
     }
   }, []);
 
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
+
+  const userRole = getUserRole(extras, session?.user?.email);
+  const isAdmin = userRole === 'admin';
+  const artistScope = isAdmin ? undefined : userRole;
+
+  const visibleNavItems = useMemo(
+    () => (isAdmin ? NAV_ITEMS : NAV_ITEMS.filter((item) => !item.adminOnly)),
+    [isAdmin],
+  );
+
+  useEffect(() => {
+    if (!isAdmin && NAV_ITEMS.find((i) => i.id === section)?.adminOnly) {
+      setSection('dashboard');
+    }
+  }, [isAdmin, section]);
+
+  const proximosAgendamentos = useMemo(() => {
+    const agoraMs = Date.now();
+    return allAgenda
+      .filter((a) => {
+        if (artistScope && a.tatuador_nome !== artistScope) return false;
+        if (a.status === 'Cancelado' || a.status === 'Concluído') return false;
+        const ms = new Date(a.data_hora).getTime();
+        return !Number.isNaN(ms) && ms >= agoraMs;
+      })
+      .sort((a, b) => new Date(a.data_hora).getTime() - new Date(b.data_hora).getTime())
+      .slice(0, 5);
+  }, [allAgenda, artistScope]);
+
   const loadOverview = useCallback(async () => {
     setOverviewLoading(true);
     try {
-      const agoraIso = new Date().toISOString();
       const [srvRes, cxRes, agRes] = await Promise.all([
         supabase
           .from('servicos')
@@ -183,16 +243,15 @@ export default function App() {
         supabase
           .from('agenda')
           .select('*')
-          .gte('data_hora', agoraIso)
-          .not('status', 'in', '("Cancelado","Concluído")')
-          .order('data_hora', { ascending: true })
-          .limit(5),
+          .order('data_hora', { ascending: false })
+          .limit(500),
       ]);
       if (srvRes.error) throw srvRes.error;
       if (cxRes.error) throw cxRes.error;
+      if (agRes.error) throw agRes.error;
       setAllServicos((srvRes.data as ServicoItem[]) || []);
       setAllCaixa((cxRes.data as CaixaItem[]) || []);
-      setProximosAgendamentos((agRes.data as AgendaItem[]) || []);
+      setAllAgenda((agRes.data as AgendaItem[]) || []);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Erro ao sincronizar dados.', 'error');
     } finally {
@@ -241,7 +300,7 @@ export default function App() {
     setSection('dashboard');
     setAllServicos([]);
     setAllCaixa([]);
-    setProximosAgendamentos([]);
+    setAllAgenda([]);
   }
 
   const clearPrefill = useCallback(() => setPrefillServico(null), []);
@@ -284,11 +343,12 @@ export default function App() {
     );
   }
 
-  const activeNav = NAV_ITEMS.find((i) => i.id === section) ?? NAV_ITEMS[0];
+  const activeNav = visibleNavItems.find((i) => i.id === section) ?? visibleNavItems[0];
 
   return (
     <div className="min-h-screen bg-canvas text-zinc-100">
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <OfflineIndicator />
 
       {/* Mobile backdrop */}
       {mobileMenuOpen && (
@@ -325,7 +385,7 @@ export default function App() {
           <p className="mb-2 px-3 text-[11px] font-medium tracking-wider text-zinc-500">
             Estúdio
           </p>
-          {NAV_ITEMS.map(({ id, label, Icon }) => {
+          {visibleNavItems.map(({ id, label, Icon }) => {
             const active = section === id;
             return (
               <button
@@ -353,7 +413,10 @@ export default function App() {
             <p className="truncate text-xs font-medium text-zinc-200" title={session.user.email || ''}>
               {session.user.email}
             </p>
-            <div className="mt-2.5 flex items-center justify-between font-mono text-[11px] text-zinc-400 tabular-nums">
+            <p className="mt-0.5 text-[10px] text-brass">
+              {isAdmin ? 'Administrador' : `Perfil · ${userRole}`}
+            </p>
+            <div className="mt-2 flex items-center justify-between font-mono text-[11px] text-zinc-400 tabular-nums">
               <span>Estúdio {repasseEstudioPct}%</span>
               <span className="text-brass">Thalia {100 - repasseEstudioPct}%</span>
             </div>
@@ -368,29 +431,34 @@ export default function App() {
               />
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setAutorizacoesOpen(true);
-              setMobileMenuOpen(false);
-            }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-brass/40 hover:text-brass"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Autorizações de conta
-          </button>
-          <div className="grid grid-cols-2 gap-2">
+          <PWAInstallButton />
+          {isAdmin && (
             <button
               type="button"
               onClick={() => {
-                setRepasseInput(String(repasseEstudioPct));
-                setRepasseModalOpen(true);
+                setAutorizacoesOpen(true);
+                setMobileMenuOpen(false);
               }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-line-strong hover:text-white"
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-brass/40 hover:text-brass"
             >
-              <Settings className="h-3.5 w-3.5" />
-              Repasse
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Autorizações e perfis
             </button>
+          )}
+          <div className={`grid gap-2 ${isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setRepasseInput(String(repasseEstudioPct));
+                  setRepasseModalOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-line-strong hover:text-white"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                Repasse
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setLogoutConfirmOpen(true)}
@@ -447,12 +515,13 @@ export default function App() {
                 repasseEstudioPct={repasseEstudioPct}
                 loading={overviewLoading}
                 onNavigate={setSection}
+                artistScope={artistScope}
               />
             )}
 
             {section !== 'dashboard' && (
               <Suspense fallback={<ViewLoadingFallback />}>
-                {section === 'caixa' && (
+                {section === 'caixa' && isAdmin && (
                   <CaixaView
                     onToast={pushToast}
                     onDataChange={loadOverview}
@@ -470,6 +539,7 @@ export default function App() {
                     openCreateSignal={createSignals.servicos}
                     prefillFromAgenda={prefillServico}
                     onClearPrefill={clearPrefill}
+                    artistScope={artistScope}
                   />
                 )}
 
@@ -480,10 +550,20 @@ export default function App() {
                     refreshToken={refreshToken}
                     openCreateSignal={createSignals.agenda}
                     onConvertToServico={handleConvertAgenda}
+                    artistScope={artistScope}
                   />
                 )}
 
-                {section === 'piercing' && (
+                {section === 'clientes' && (
+                  <ClientesView
+                    servicos={artistScope ? allServicos.filter((s) => s.tatuador_nome === artistScope) : allServicos}
+                    agenda={artistScope ? allAgenda.filter((a) => a.tatuador_nome === artistScope) : allAgenda}
+                    onToast={pushToast}
+                    openCreateSignal={createSignals.clientes}
+                  />
+                )}
+
+                {section === 'piercing' && isAdmin && (
                   <PiercingView
                     onToast={pushToast}
                     onDataChange={loadOverview}
@@ -492,7 +572,7 @@ export default function App() {
                   />
                 )}
 
-                {section === 'materiais' && (
+                {section === 'materiais' && isAdmin && (
                   <MateriaisView
                     onToast={pushToast}
                     onDataChange={loadOverview}
@@ -506,10 +586,13 @@ export default function App() {
                     servicos={allServicos}
                     caixa={allCaixa}
                     repasseEstudioPct={repasseEstudioPct}
+                    onToast={pushToast}
+                    onDataChange={loadOverview}
+                    artistScope={artistScope}
                   />
                 )}
 
-                {section === 'backup' && (
+                {section === 'backup' && isAdmin && (
                   <BackupView onToast={pushToast} onSyncAll={handleGlobalRefresh} />
                 )}
               </Suspense>

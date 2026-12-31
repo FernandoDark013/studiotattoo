@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { Pencil, Trash2 } from 'lucide-react';
+import { FileDown, Pencil, Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { MaterialItem, ToastType, UsoMaterialItem } from '../types/studio';
 import {
@@ -10,6 +10,13 @@ import {
   roundMoney,
 } from '../lib/format';
 import { registrarSaidaCaixa } from '../lib/caixa';
+import { downloadListaComprasPdf } from '../lib/pdfExtras';
+import {
+  loadStudioExtras,
+  StudioExtrasState,
+  subscribeStudioExtras,
+  updateStudioExtras,
+} from '../lib/studioStore';
 import {
   btnPrimaryCls,
   btnSecondaryCls,
@@ -62,6 +69,8 @@ export function MateriaisView({
   const [formNome, setFormNome] = useState('');
   const [formQtd, setFormQtd] = useState('0');
   const [formPreco, setFormPreco] = useState('0');
+  const [formMinimo, setFormMinimo] = useState('5');
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
 
   const [editingUso, setEditingUso] = useState<UsoMaterialItem | null>(null);
   const [editUsoQtd, setEditUsoQtd] = useState('1');
@@ -73,6 +82,10 @@ export function MateriaisView({
     destructive?: boolean;
     action: () => Promise<void>;
   } | null>(null);
+
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
 
   const loadMateriais = useCallback(async () => {
     const { data, error } = await supabase
@@ -126,6 +139,7 @@ export function MateriaisView({
     setFormNome('');
     setFormQtd('0');
     setFormPreco('0');
+    setFormMinimo('5');
     setModalOpen(true);
   }, []);
 
@@ -138,6 +152,7 @@ export function MateriaisView({
     setFormNome(item.nome);
     setFormQtd(String(item.quantidade));
     setFormPreco(String(parseMoney(item.valor_unitario)));
+    setFormMinimo(String(extras.minEstoqueMateriais[String(item.id)] ?? 5));
     setModalOpen(true);
   }
 
@@ -146,6 +161,7 @@ export function MateriaisView({
     const nome = formNome.trim();
     const quantidade = parseInt(formQtd, 10);
     const valor_unitario = roundMoney(formPreco);
+    const minimo = Math.max(0, parseInt(formMinimo, 10) || 0);
 
     if (!nome) {
       onToast('Nome é obrigatório.', 'error');
@@ -163,6 +179,7 @@ export function MateriaisView({
     setSavingMat(true);
     try {
       const dataHoje = getLocalDateString();
+      let targetId: number | null = editing ? editing.id : null;
       if (editing) {
         const diff = quantidade - editing.quantidade;
         const { error } = await supabase
@@ -181,10 +198,13 @@ export function MateriaisView({
         }
         onToast('Material atualizado.', 'success');
       } else {
-        const { error } = await supabase
+        const { data: inserted, error } = await supabase
           .from('materiais_estoque')
-          .insert([{ nome, quantidade, valor_unitario }]);
+          .insert([{ nome, quantidade, valor_unitario }])
+          .select('id')
+          .single();
         if (error) throw error;
+        targetId = inserted?.id ?? null;
         if (quantidade * valor_unitario > 0) {
           await registrarSaidaCaixa(
             dataHoje,
@@ -193,6 +213,15 @@ export function MateriaisView({
           );
         }
         onToast('Material adicionado.', 'success');
+      }
+      if (targetId !== null) {
+        updateStudioExtras((curr) => ({
+          ...curr,
+          minEstoqueMateriais: {
+            ...curr.minEstoqueMateriais,
+            [String(targetId)]: minimo,
+          },
+        }));
       }
       setModalOpen(false);
       await loadAll();
@@ -373,19 +402,58 @@ export function MateriaisView({
     });
   }
 
+  const getMinimo = useCallback(
+    (id: number) => extras.minEstoqueMateriais[String(id)] ?? 5,
+    [extras.minEstoqueMateriais],
+  );
+
   const disponiveis = useMemo(() => materiais.filter((m) => m.quantidade > 0), [materiais]);
+  const itensRepor = useMemo(
+    () =>
+      materiais
+        .filter((m) => m.quantidade <= getMinimo(m.id))
+        .map((m) => {
+          const min = getMinimo(m.id);
+          return {
+            categoria: 'Material',
+            nome: m.nome,
+            atual: m.quantidade,
+            minimo: min,
+            sugerido: Math.max(1, min * 2 - m.quantidade),
+            custoUnit: parseMoney(m.valor_unitario),
+          };
+        }),
+    [materiais, getMinimo],
+  );
+
   const stockSummary = useMemo(() => {
     let totalUnidades = 0;
     let valorEstoque = 0;
-    let criticos = 0;
     for (const m of materiais) {
       const q = Number(m.quantidade) || 0;
       totalUnidades += q;
       valorEstoque += q * parseMoney(m.valor_unitario);
-      if (q <= 5) criticos += 1;
     }
-    return { totalItens: materiais.length, totalUnidades, valorEstoque, criticos };
-  }, [materiais]);
+    return {
+      totalItens: materiais.length,
+      totalUnidades,
+      valorEstoque,
+      criticos: itensRepor.length,
+    };
+  }, [materiais, itensRepor.length]);
+
+  async function handleExportListaCompras() {
+    if (itensRepor.length === 0) {
+      onToast('Nenhum material abaixo do estoque mínimo.', 'info');
+      return;
+    }
+    try {
+      await downloadListaComprasPdf(itensRepor);
+      onToast('Lista de compras PDF gerada.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao gerar lista de compras.', 'error');
+    }
+  }
   const selectedMat = disponiveis.find((m) => String(m.id) === usoMaterialId);
   const custoUsoPreview = selectedMat
     ? parseMoney(selectedMat.valor_unitario) * Math.max(0, parseInt(usoQtd, 10) || 0)
@@ -429,26 +497,37 @@ export function MateriaisView({
       <section className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
           <h2 className="font-display text-base font-bold text-white">Estoque de materiais</h2>
-          <button type="button" onClick={requestPopularExemplos} className={btnSecondaryCls}>
-            Popular exemplos
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportListaCompras}
+              className={btnSecondaryCls}
+            >
+              <FileDown className="h-4 w-4" />
+              Lista de compras{itensRepor.length > 0 ? ` (${itensRepor.length})` : ''}
+            </button>
+            <button type="button" onClick={requestPopularExemplos} className={btnSecondaryCls}>
+              Popular exemplos
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[540px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[600px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-line bg-[#0B0B0E] text-xs font-medium text-zinc-400">
                 <th className="px-4 py-3">Nome</th>
                 <th className="px-4 py-3 text-right">Quantidade</th>
+                <th className="px-4 py-3 text-right">Mínimo</th>
                 <th className="px-4 py-3 text-right">Valor unitário</th>
                 <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
-                <TableSkeleton cols={4} rows={4} />
+                <TableSkeleton cols={5} rows={4} />
               ) : materiais.length === 0 ? (
                 <tr>
-                  <td colSpan={4}>
+                  <td colSpan={5}>
                     <EmptyState
                       title="Nenhum material cadastrado"
                       description="Adicione agulhas, tintas e descartáveis para acompanhar o consumo."
@@ -458,35 +537,41 @@ export function MateriaisView({
                   </td>
                 </tr>
               ) : (
-                materiais.map((m) => (
-                  <tr
-                    key={m.id}
-                    className="border-b border-line/70 transition-colors last:border-b-0 hover:bg-surface-raised"
-                  >
-                    <td className="px-4 py-3 text-xs font-medium text-zinc-100">{m.nome}</td>
-                    <td
-                      className={`px-4 py-3 text-right font-mono text-xs tabular-nums ${
-                        m.quantidade === 0
-                          ? 'text-red-400'
-                          : m.quantidade <= 5
-                            ? 'text-amber-400'
-                            : 'text-zinc-300'
-                      }`}
+                materiais.map((m) => {
+                  const min = getMinimo(m.id);
+                  const isLow = m.quantidade <= min && m.quantidade > 0;
+                  return (
+                    <tr
+                      key={m.id}
+                      className="border-b border-line/70 transition-colors last:border-b-0 hover:bg-surface-raised"
                     >
-                      {m.quantidade}
-                      {m.quantidade === 0 ? (
-                        <span className="ml-1.5 font-sans text-[11px] text-red-400">
-                          · Esgotado
-                        </span>
-                      ) : m.quantidade <= 5 ? (
-                        <span className="ml-1.5 font-sans text-[11px] text-amber-400">
-                          · Baixo
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-zinc-300 tabular-nums">
-                      {formatMoney(m.valor_unitario)}
-                    </td>
+                      <td className="px-4 py-3 text-xs font-medium text-zinc-100">{m.nome}</td>
+                      <td
+                        className={`px-4 py-3 text-right font-mono text-xs tabular-nums ${
+                          m.quantidade === 0
+                            ? 'text-red-400'
+                            : isLow
+                              ? 'text-amber-400'
+                              : 'text-zinc-300'
+                        }`}
+                      >
+                        {m.quantidade}
+                        {m.quantidade === 0 ? (
+                          <span className="ml-1.5 font-sans text-[11px] text-red-400">
+                            · Esgotado
+                          </span>
+                        ) : isLow ? (
+                          <span className="ml-1.5 font-sans text-[11px] text-amber-400">
+                            · Repor
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-zinc-500 tabular-nums">
+                        {min}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-zinc-300 tabular-nums">
+                        {formatMoney(m.valor_unitario)}
+                      </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
@@ -508,7 +593,8 @@ export function MateriaisView({
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -741,7 +827,7 @@ export function MateriaisView({
               className={inputCls}
             />
           </Field>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-3">
             <Field label="Quantidade" htmlFor="material-qtd">
               <input
                 id="material-qtd"
@@ -753,7 +839,18 @@ export function MateriaisView({
                 className={`${inputCls} font-mono tabular-nums`}
               />
             </Field>
-            <Field label="Valor unitário (R$)" htmlFor="material-preco">
+            <Field label="Est. mínimo" htmlFor="material-min">
+              <input
+                id="material-min"
+                type="number"
+                min="0"
+                step="1"
+                value={formMinimo}
+                onChange={(e) => setFormMinimo(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
+            <Field label="Valor unit. (R$)" htmlFor="material-preco">
               <input
                 id="material-preco"
                 type="number"

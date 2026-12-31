@@ -1,5 +1,13 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Pencil, Printer, Search, Trash2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  Download,
+  MessageCircle,
+  Pencil,
+  Printer,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
   ARTISTS,
@@ -24,6 +32,14 @@ import {
 } from '../lib/caixa';
 import { downloadServicoReceiptPdf } from '../lib/pdf';
 import {
+  findClientePhone,
+  loadStudioExtras,
+  StudioExtrasState,
+  subscribeStudioExtras,
+  updateStudioExtras,
+} from '../lib/studioStore';
+import { addDaysToLocalDate, buildWhatsAppUrl, downloadCsv } from '../lib/studioTools';
+import {
   btnPrimaryCls,
   btnSecondaryCls,
   ConfirmDialog,
@@ -44,6 +60,7 @@ interface ServicosViewProps {
   openCreateSignal: number;
   prefillFromAgenda: PrefillServicoFromAgenda | null;
   onClearPrefill: () => void;
+  artistScope?: string;
 }
 
 const PAGE_SIZE = 10;
@@ -56,14 +73,17 @@ export function ServicosView({
   openCreateSignal,
   prefillFromAgenda,
   onClearPrefill,
+  artistScope,
 }: ServicosViewProps) {
   const [rows, setRows] = useState<ServicoItem[]>([]);
   const [totals, setTotals] = useState({ valor: 0, estudio: 0, repasse: 0 });
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
 
-  const [filtroTatuador, setFiltroTatuador] = useState('');
+  const [filtroTatuador, setFiltroTatuador] = useState(artistScope || '');
   const [filtroTipo, setFiltroTipo] = useState('');
   const [filtroPagamento, setFiltroPagamento] = useState('');
   const [filtroData, setFiltroData] = useState('');
@@ -76,16 +96,35 @@ export function ServicosView({
   const [saving, setSaving] = useState(false);
 
   const [formData, setFormData] = useState(getLocalDateString());
-  const [formTatuador, setFormTatuador] = useState<string>('Fernando Dark');
+  const [formTatuador, setFormTatuador] = useState<string>(artistScope || 'Fernando Dark');
   const [formCliente, setFormCliente] = useState('');
+  const [formTelefone, setFormTelefone] = useState('');
   const [formTipo, setFormTipo] = useState<string>('Tatuagem');
   const [formDescricao, setFormDescricao] = useState('');
   const [formPag1, setFormPag1] = useState<PaymentMethod>('PIX');
   const [formVal1, setFormVal1] = useState('0');
   const [formPag2, setFormPag2] = useState<string>('');
   const [formVal2, setFormVal2] = useState('0');
+  const [formSinalDescontado, setFormSinalDescontado] = useState('0');
+  const [formValorPendente, setFormValorPendente] = useState('0');
+  const [formRetornoData, setFormRetornoData] = useState(() =>
+    addDaysToLocalDate(getLocalDateString(), 30),
+  );
+  const [formRetornoConcluido, setFormRetornoConcluido] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<ServicoItem | null>(null);
+
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
+
+  useEffect(() => {
+    if (artistScope) {
+      setFiltroTatuador(artistScope);
+    }
+  }, [artistScope]);
+
+  const effectiveTatuador = artistScope || filtroTatuador;
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -109,9 +148,9 @@ export function ServicosView({
         .from('servicos')
         .select('valor_total, tatuador_nome, porcentagem_estudio');
 
-      if (filtroTatuador) {
-        listQuery = listQuery.eq('tatuador_nome', filtroTatuador);
-        totalsQuery = totalsQuery.eq('tatuador_nome', filtroTatuador);
+      if (effectiveTatuador) {
+        listQuery = listQuery.eq('tatuador_nome', effectiveTatuador);
+        totalsQuery = totalsQuery.eq('tatuador_nome', effectiveTatuador);
       }
       if (filtroTipo) {
         listQuery = listQuery.eq('tipo', filtroTipo);
@@ -170,7 +209,7 @@ export function ServicosView({
     }
   }, [
     page,
-    filtroTatuador,
+    effectiveTatuador,
     filtroTipo,
     filtroPagamento,
     filtroData,
@@ -184,19 +223,25 @@ export function ServicosView({
   }, [loadData, refreshToken]);
 
   const openNewModal = useCallback(() => {
+    const hoje = getLocalDateString();
     setEditing(null);
     setPendingAgendaId(null);
-    setFormData(getLocalDateString());
-    setFormTatuador('Fernando Dark');
+    setFormData(hoje);
+    setFormTatuador(artistScope || 'Fernando Dark');
     setFormCliente('');
+    setFormTelefone('');
     setFormTipo('Tatuagem');
     setFormDescricao('');
     setFormPag1('PIX');
     setFormVal1('0');
     setFormPag2('');
     setFormVal2('0');
+    setFormSinalDescontado('0');
+    setFormValorPendente('0');
+    setFormRetornoData(addDaysToLocalDate(hoje, 30));
+    setFormRetornoConcluido(false);
     setModalOpen(true);
-  }, []);
+  }, [artistScope]);
 
   useEffect(() => {
     if (openCreateSignal > 0) {
@@ -206,33 +251,49 @@ export function ServicosView({
 
   useEffect(() => {
     if (!prefillFromAgenda) return;
+    const baseDate = prefillFromAgenda.data || getLocalDateString();
+    const sinal = roundMoney(prefillFromAgenda.sinalValor ?? 0);
+    const est = roundMoney(prefillFromAgenda.valorEstimado ?? 0);
+    const remaining = est > 0 ? Math.max(0, roundMoney(est - sinal)) : 0;
+    const agExtra = extras.agendaExtras[String(prefillFromAgenda.agendaId)];
     setEditing(null);
     setPendingAgendaId(prefillFromAgenda.agendaId);
-    setFormData(prefillFromAgenda.data || getLocalDateString());
+    setFormData(baseDate);
     setFormCliente(prefillFromAgenda.cliente);
-    setFormTatuador(prefillFromAgenda.tatuador_nome || 'Fernando Dark');
+    setFormTelefone(agExtra?.telefone || findClientePhone(extras, prefillFromAgenda.cliente));
+    setFormTatuador(artistScope || prefillFromAgenda.tatuador_nome || 'Fernando Dark');
     setFormTipo(prefillFromAgenda.tipo || 'Tatuagem');
     setFormDescricao(prefillFromAgenda.descricao || '');
     setFormPag1('PIX');
-    setFormVal1('0');
+    setFormVal1(String(remaining > 0 ? remaining : est));
     setFormPag2('');
     setFormVal2('0');
+    setFormSinalDescontado(String(sinal));
+    setFormValorPendente('0');
+    setFormRetornoData(addDaysToLocalDate(baseDate, 30));
+    setFormRetornoConcluido(false);
     setModalOpen(true);
     onClearPrefill();
-  }, [prefillFromAgenda, onClearPrefill]);
+  }, [prefillFromAgenda, onClearPrefill, artistScope, extras]);
 
   function openEditModal(item: ServicoItem) {
+    const itemExtra = extras.servicoExtras[String(item.id)];
     setEditing(item);
     setPendingAgendaId(null);
     setFormData(item.data);
     setFormTatuador(item.tatuador_nome);
     setFormCliente(item.cliente);
+    setFormTelefone(itemExtra?.telefone || findClientePhone(extras, item.cliente));
     setFormTipo(item.tipo);
     setFormDescricao(item.descricao || '');
     setFormPag1((item.forma_pagamento_1 as PaymentMethod) || 'PIX');
     setFormVal1(String(parseMoney(item.valor_pagamento_1 ?? item.valor_total)));
     setFormPag2(item.forma_pagamento_2 || '');
     setFormVal2(String(parseMoney(item.valor_pagamento_2 ?? 0)));
+    setFormSinalDescontado(String(parseMoney(itemExtra?.sinalDescontado ?? 0)));
+    setFormValorPendente(String(parseMoney(itemExtra?.valorPendente ?? 0)));
+    setFormRetornoData(itemExtra?.retornoData || addDaysToLocalDate(item.data, 30));
+    setFormRetornoConcluido(Boolean(itemExtra?.retornoConcluido));
     setModalOpen(true);
   }
 
@@ -281,6 +342,7 @@ export function ServicosView({
 
     setSaving(true);
     try {
+      let targetServicoId: number | null = editing ? editing.id : null;
       if (editing) {
         const { error: updErr } = await supabase
           .from('servicos')
@@ -319,6 +381,7 @@ export function ServicosView({
           .select('id')
           .single();
         if (insErr) throw insErr;
+        targetServicoId = inserted.id;
 
         await registrarEntradaCaixa(
           record.data,
@@ -337,6 +400,23 @@ export function ServicosView({
         } else {
           onToast('Serviço registrado e lançado no caixa.', 'success');
         }
+      }
+
+      if (targetServicoId !== null) {
+        updateStudioExtras((curr) => ({
+          ...curr,
+          servicoExtras: {
+            ...curr.servicoExtras,
+            [String(targetServicoId)]: {
+              servicoId: targetServicoId as number,
+              sinalDescontado: Math.max(0, roundMoney(formSinalDescontado)),
+              valorPendente: Math.max(0, roundMoney(formValorPendente)),
+              retornoData: formRetornoData,
+              retornoConcluido: formRetornoConcluido,
+              telefone: formTelefone.trim(),
+            },
+          },
+        }));
       }
 
       setModalOpen(false);
@@ -373,8 +453,95 @@ export function ServicosView({
     }
   }
 
+  function handleToggleRetorno(s: ServicoItem) {
+    const cur = extras.servicoExtras[String(s.id)];
+    const nextDone = !(cur?.retornoConcluido ?? false);
+    updateStudioExtras((prev) => ({
+      ...prev,
+      servicoExtras: {
+        ...prev.servicoExtras,
+        [String(s.id)]: {
+          servicoId: s.id,
+          sinalDescontado: cur?.sinalDescontado ?? 0,
+          valorPendente: cur?.valorPendente ?? 0,
+          retornoData: cur?.retornoData || addDaysToLocalDate(s.data, 30),
+          retornoConcluido: nextDone,
+          telefone: cur?.telefone,
+        },
+      },
+    }));
+    onToast(nextDone ? 'Retoque marcado como concluído.' : 'Retoque reaberto.', 'success');
+  }
+
+  function getWhatsAppServicoHref(s: ServicoItem): string {
+    const extra = extras.servicoExtras[String(s.id)];
+    const phone = extra?.telefone || findClientePhone(extras, s.cliente);
+    const retornoTxt = extra?.retornoData
+      ? ` Previsão de revisão/retoque: ${formatDate(extra.retornoData)}.`
+      : '';
+    const pendTxt =
+      extra && extra.valorPendente > 0
+        ? ` Saldo em aberto: ${formatMoney(extra.valorPendente)}.`
+        : '';
+    const care =
+      s.tipo === 'Piercing'
+        ? 'Lembre-se de higienizar com soro fisiológico 2x ao dia e evitar atrito.'
+        : 'Lembre-se de lavar com sabonete neutro, hidratar com pomada recomendada e evitar sol/piscina nos primeiros dias.';
+    const msg = `Olá, ${s.cliente}! Obrigado por escolher a DARK013TATTOO (${s.tipo} em ${formatDate(s.data)} - ${formatMoney(s.valor_total)}). ${care}${retornoTxt}${pendTxt}`;
+    return buildWhatsAppUrl(phone, msg);
+  }
+
+  async function handleExportCsv() {
+    setExportingCsv(true);
+    try {
+      let query = supabase.from('servicos').select('*');
+      if (effectiveTatuador) query = query.eq('tatuador_nome', effectiveTatuador);
+      if (filtroTipo) query = query.eq('tipo', filtroTipo);
+      if (filtroPagamento && PAYMENT_METHODS.includes(filtroPagamento as PaymentMethod)) {
+        query = query.or(`forma_pagamento_1.eq.${filtroPagamento},forma_pagamento_2.eq.${filtroPagamento}`);
+      }
+      if (filtroData) query = query.eq('data', filtroData);
+      if (searchApplied) query = query.ilike('cliente', `%${searchApplied}%`);
+      const { data, error } = await query
+        .order('data', { ascending: false })
+        .order('id', { ascending: false });
+      if (error) throw error;
+      const list = (data as ServicoItem[]) || [];
+      downloadCsv(
+        `servicos-dark013-${getLocalDateString()}.csv`,
+        ['Data', 'Cliente', 'Tatuador', 'Tipo', 'Descrição', 'Valor', 'Estúdio', 'Repasse', 'Pagamento', 'Pendente', 'Retorno'],
+        list.map((s) => {
+          const val = parseMoney(s.valor_total);
+          const isThalia = s.tatuador_nome === 'Thalia';
+          const pct = isThalia ? Number(s.porcentagem_estudio ?? repasseEstudioPct) : 100;
+          const est = isThalia ? val * (pct / 100) : val;
+          const rep = isThalia ? val - est : 0;
+          const extra = extras.servicoExtras[String(s.id)];
+          return [
+            formatDate(s.data),
+            s.cliente,
+            s.tatuador_nome,
+            s.tipo,
+            s.descricao || '',
+            val.toFixed(2).replace('.', ','),
+            est.toFixed(2).replace('.', ','),
+            rep.toFixed(2).replace('.', ','),
+            s.forma_pagamento_2 ? `${s.forma_pagamento_1} + ${s.forma_pagamento_2}` : s.forma_pagamento_1 || '',
+            extra && extra.valorPendente > 0 ? extra.valorPendente.toFixed(2).replace('.', ',') : '0,00',
+            extra?.retornoData ? formatDate(extra.retornoData) : '',
+          ];
+        }),
+      );
+      onToast(`CSV exportado (${list.length} serviços).`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao exportar CSV.', 'error');
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
   const temFiltro = Boolean(
-    filtroTatuador || filtroTipo || filtroPagamento || filtroData || searchApplied,
+    (!artistScope && filtroTatuador) || filtroTipo || filtroPagamento || filtroData || searchApplied,
   );
 
   return (
@@ -391,20 +558,22 @@ export function ServicosView({
               className={`${inputCls} pl-9`}
             />
           </div>
-          <select
-            aria-label="Filtrar por tatuador"
-            value={filtroTatuador}
-            onChange={(e) => {
-              setFiltroTatuador(e.target.value);
-              setPage(1);
-            }}
-            className={`${inputCls} w-auto`}
-          >
-            <option value="">Tatuador: Todos</option>
-            {ARTISTS.map((a) => (
-              <option key={a}>{a}</option>
-            ))}
-          </select>
+          {!artistScope && (
+            <select
+              aria-label="Filtrar por tatuador"
+              value={filtroTatuador}
+              onChange={(e) => {
+                setFiltroTatuador(e.target.value);
+                setPage(1);
+              }}
+              className={`${inputCls} w-auto`}
+            >
+              <option value="">Tatuador: Todos</option>
+              {ARTISTS.map((a) => (
+                <option key={a}>{a}</option>
+              ))}
+            </select>
+          )}
           <select
             aria-label="Filtrar por tipo"
             value={filtroTipo}
@@ -446,7 +615,7 @@ export function ServicosView({
           <button
             type="button"
             onClick={() => {
-              setFiltroTatuador('');
+              if (!artistScope) setFiltroTatuador('');
               setFiltroTipo('');
               setFiltroPagamento('');
               setFiltroData('');
@@ -457,6 +626,15 @@ export function ServicosView({
             className={btnSecondaryCls}
           >
             Limpar
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={exportingCsv}
+            className={btnSecondaryCls}
+          >
+            <Download className="h-4 w-4" />
+            {exportingCsv ? 'Exportando...' : 'CSV'}
           </button>
         </div>
       </div>
@@ -543,7 +721,29 @@ export function ServicosView({
                         {formatDate(s.data)}
                       </td>
                       <td className="px-4 py-3 text-xs font-medium text-zinc-100 whitespace-nowrap">
-                        {s.cliente}
+                        <div>{s.cliente}</div>
+                        {(() => {
+                          const extra = extras.servicoExtras[String(s.id)];
+                          if (!extra) return null;
+                          const hasPend = extra.valorPendente > 0;
+                          const hasRet = Boolean(extra.retornoData && !extra.retornoConcluido);
+                          if (!hasPend && !hasRet) return null;
+                          return (
+                            <p className="mt-0.5 font-mono text-[10px] font-normal tabular-nums">
+                              {hasPend && (
+                                <span className="text-amber-400">
+                                  Pend. {formatMoney(extra.valorPendente)}
+                                </span>
+                              )}
+                              {hasPend && hasRet && <span className="mx-1 text-zinc-600">·</span>}
+                              {hasRet && (
+                                <span className="text-zinc-400">
+                                  Ret. {formatDate(extra.retornoData)}
+                                </span>
+                              )}
+                            </p>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3 text-xs text-zinc-300 whitespace-nowrap">
                         {s.tatuador_nome}
@@ -572,6 +772,33 @@ export function ServicosView({
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
+                          <a
+                            href={getWhatsAppServicoHref(s)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Enviar recibo e cuidados no WhatsApp"
+                            aria-label="WhatsApp pós-atendimento"
+                            className={`${iconBtnCls} hover:text-emerald-400`}
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleRetorno(s)}
+                            title={
+                              extras.servicoExtras[String(s.id)]?.retornoConcluido
+                                ? 'Retoque concluído (clique para reabrir)'
+                                : 'Marcar retoque concluído'
+                            }
+                            aria-label="Alternar retoque"
+                            className={`${iconBtnCls} ${
+                              extras.servicoExtras[String(s.id)]?.retornoConcluido
+                                ? 'text-emerald-400'
+                                : 'hover:text-emerald-400'
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditModal(s)}
@@ -757,6 +984,64 @@ export function ServicosView({
                 className={`${inputCls} font-mono tabular-nums`}
               />
             </Field>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 border-t border-line pt-4 sm:grid-cols-3">
+            <Field label="WhatsApp (opcional)" htmlFor="servico-tel">
+              <input
+                id="servico-tel"
+                type="tel"
+                placeholder="(13) 99999-9999"
+                value={formTelefone}
+                onChange={(e) => setFormTelefone(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Sinal abatido (R$)" htmlFor="servico-sinal">
+              <input
+                id="servico-sinal"
+                type="number"
+                step="0.01"
+                min="0"
+                value={formSinalDescontado}
+                onChange={(e) => setFormSinalDescontado(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
+            <Field label="Saldo pendente (R$)" htmlFor="servico-pendente">
+              <input
+                id="servico-pendente"
+                type="number"
+                step="0.01"
+                min="0"
+                value={formValorPendente}
+                onChange={(e) => setFormValorPendente(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Lembrete de retoque (+30 dias)" htmlFor="servico-retorno">
+              <input
+                id="servico-retorno"
+                type="date"
+                value={formRetornoData}
+                onChange={(e) => setFormRetornoData(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <div className="flex items-end pb-2.5">
+              <label className="flex items-center gap-2 text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={formRetornoConcluido}
+                  onChange={(e) => setFormRetornoConcluido(e.target.checked)}
+                  className="h-4 w-4 rounded border-line bg-canvas accent-[#D4B483]"
+                />
+                Retoque / revisão já realizada
+              </label>
+            </div>
           </div>
 
           <div className="rounded-lg border border-line bg-surface-raised p-4">

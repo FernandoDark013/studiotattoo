@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { Calculator, Pencil, Search, Trash2 } from 'lucide-react';
+import { Calculator, Download, Pencil, Search, Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { CaixaItem, ToastType, UNIT_OPTIONS } from '../types/studio';
+import { CAIXA_CATEGORIES, CaixaItem, ToastType, UNIT_OPTIONS } from '../types/studio';
 import {
   formatDate,
   formatMoney,
@@ -11,6 +11,7 @@ import {
   roundMoney,
 } from '../lib/format';
 import { obterUltimoCaixa, recalcularTodosSaldosCaixa } from '../lib/caixa';
+import { downloadCsv, formatCaixaDescricao, parseCaixaCategoria } from '../lib/studioTools';
 import {
   btnPrimaryCls,
   btnSecondaryCls,
@@ -47,10 +48,12 @@ export function CaixaView({
 
   const [searchInput, setSearchInput] = useState('');
   const [searchApplied, setSearchApplied] = useState('');
+  const [filtroCategoria, setFiltroCategoria] = useState('');
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
   const [filtroInicio, setFiltroInicio] = useState('');
   const [filtroFim, setFiltroFim] = useState('');
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CaixaItem | null>(null);
@@ -60,6 +63,7 @@ export function CaixaView({
   const [formSaldoInicial, setFormSaldoInicial] = useState('0');
   const [formEntradas, setFormEntradas] = useState('0');
   const [formSaidas, setFormSaidas] = useState('0');
+  const [formCategoria, setFormCategoria] = useState('');
   const [formDescricao, setFormDescricao] = useState('');
   const [formQuantidade, setFormQuantidade] = useState('');
   const [formUnidade, setFormUnidade] = useState('');
@@ -86,6 +90,7 @@ export function CaixaView({
       let query = supabase.from('caixa').select('*', { count: 'exact' });
       if (filtroInicio) query = query.gte('data', filtroInicio);
       if (filtroFim) query = query.lte('data', filtroFim);
+      if (filtroCategoria) query = query.ilike('descricao', `[${filtroCategoria}]%`);
       if (searchApplied) query = query.ilike('descricao', `%${searchApplied}%`);
       query = query
         .order('data', { ascending: false })
@@ -100,6 +105,7 @@ export function CaixaView({
       let resumoQuery = supabase.from('caixa').select('id, data, entradas, saidas, saldo_final');
       if (filtroInicio) resumoQuery = resumoQuery.gte('data', filtroInicio);
       if (filtroFim) resumoQuery = resumoQuery.lte('data', filtroFim);
+      if (filtroCategoria) resumoQuery = resumoQuery.ilike('descricao', `[${filtroCategoria}]%`);
       resumoQuery = resumoQuery.order('data', { ascending: false }).order('id', { ascending: false });
       const { data: rData, error: rError } = await resumoQuery;
       if (rError) throw rError;
@@ -109,7 +115,7 @@ export function CaixaView({
     } finally {
       setLoading(false);
     }
-  }, [page, filtroInicio, filtroFim, searchApplied, onToast]);
+  }, [page, filtroInicio, filtroFim, filtroCategoria, searchApplied, onToast]);
 
   useEffect(() => {
     loadData();
@@ -120,6 +126,7 @@ export function CaixaView({
     setFormData(getLocalDateString());
     setFormEntradas('0');
     setFormSaidas('0');
+    setFormCategoria('');
     setFormDescricao('');
     setFormQuantidade('');
     setFormUnidade('');
@@ -139,12 +146,14 @@ export function CaixaView({
   }, [openCreateSignal, openNewModal]);
 
   function openEditModal(item: CaixaItem) {
+    const parsed = parseCaixaCategoria(item.descricao);
     setEditing(item);
     setFormData(item.data);
     setFormSaldoInicial(String(parseMoney(item.saldo_inicial)));
     setFormEntradas(String(parseMoney(item.entradas)));
     setFormSaidas(String(parseMoney(item.saidas)));
-    setFormDescricao(item.descricao || '');
+    setFormCategoria(parsed.categoria);
+    setFormDescricao(parsed.texto);
     setFormQuantidade(item.quantidade !== null && item.quantidade !== undefined ? String(item.quantidade) : '');
     setFormUnidade(item.unidade || '');
     setModalOpen(true);
@@ -161,6 +170,7 @@ export function CaixaView({
     const saidas = roundMoney(formSaidas);
     const quantidade = formQuantidade.trim() !== '' ? parseFloat(formQuantidade) : null;
     const unidade = formUnidade || null;
+    const descricaoFinal = formatCaixaDescricao(formCategoria, formDescricao);
 
     if (!editing && entradas <= 0 && saidas <= 0) {
       onToast('Informe uma entrada ou saída maior que zero.', 'error');
@@ -177,7 +187,7 @@ export function CaixaView({
         const { error } = await supabase
           .from('caixa')
           .update({
-            descricao: formDescricao.trim(),
+            descricao: descricaoFinal,
             quantidade: Number.isFinite(quantidade) ? quantidade : null,
             unidade,
           })
@@ -195,7 +205,7 @@ export function CaixaView({
             entradas,
             saidas,
             saldo_final: saldoFinal,
-            descricao: formDescricao.trim(),
+            descricao: descricaoFinal,
             quantidade: Number.isFinite(quantidade) ? quantidade : null,
             unidade,
           },
@@ -274,7 +284,46 @@ export function CaixaView({
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
   }, [resumoRows]);
 
-  const temFiltro = Boolean(filtroInicio || filtroFim || searchApplied);
+  async function handleExportCsv() {
+    setExportingCsv(true);
+    try {
+      let query = supabase.from('caixa').select('*');
+      if (filtroInicio) query = query.gte('data', filtroInicio);
+      if (filtroFim) query = query.lte('data', filtroFim);
+      if (filtroCategoria) query = query.ilike('descricao', `[${filtroCategoria}]%`);
+      if (searchApplied) query = query.ilike('descricao', `%${searchApplied}%`);
+      const { data, error } = await query
+        .order('data', { ascending: false })
+        .order('id', { ascending: false });
+      if (error) throw error;
+      const list = (data as CaixaItem[]) || [];
+      downloadCsv(
+        `caixa-dark013-${getLocalDateString()}.csv`,
+        ['Data', 'Categoria', 'Descrição', 'Entradas', 'Saídas', 'Saldo inicial', 'Saldo final', 'Quantidade', 'Unidade'],
+        list.map((i) => {
+          const parsed = parseCaixaCategoria(i.descricao);
+          return [
+            formatDate(i.data),
+            parsed.categoria || 'Sem categoria',
+            parsed.texto,
+            parseMoney(i.entradas).toFixed(2).replace('.', ','),
+            parseMoney(i.saidas).toFixed(2).replace('.', ','),
+            parseMoney(i.saldo_inicial).toFixed(2).replace('.', ','),
+            parseMoney(i.saldo_final).toFixed(2).replace('.', ','),
+            i.quantidade ?? '',
+            i.unidade || '',
+          ];
+        }),
+      );
+      onToast(`CSV exportado (${list.length} lançamentos).`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao exportar CSV.', 'error');
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  const temFiltro = Boolean(filtroInicio || filtroFim || filtroCategoria || searchApplied);
 
   return (
     <div className="space-y-6">
@@ -291,6 +340,20 @@ export function CaixaView({
               className={`${inputCls} pl-9`}
             />
           </div>
+          <select
+            aria-label="Filtrar por categoria"
+            value={filtroCategoria}
+            onChange={(e) => {
+              setFiltroCategoria(e.target.value);
+              setPage(1);
+            }}
+            className={`${inputCls} w-auto`}
+          >
+            <option value="">Categoria: Todas</option>
+            {CAIXA_CATEGORIES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
           <input
             type="date"
             aria-label="Data inicial"
@@ -323,6 +386,7 @@ export function CaixaView({
               setDataFim('');
               setFiltroInicio('');
               setFiltroFim('');
+              setFiltroCategoria('');
               setSearchInput('');
               setSearchApplied('');
               setPage(1);
@@ -330,6 +394,15 @@ export function CaixaView({
             className={btnSecondaryCls}
           >
             Limpar
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={exportingCsv}
+            className={btnSecondaryCls}
+          >
+            <Download className="h-4 w-4" />
+            {exportingCsv ? 'Exportando...' : 'CSV'}
           </button>
           <button type="button" onClick={requestRecalculate} className={btnSecondaryCls}>
             <Calculator className="h-4 w-4" />
@@ -448,10 +521,24 @@ export function CaixaView({
                         {item.unidade || '-'}
                       </td>
                       <td
-                        className="max-w-[240px] truncate px-4 py-3 text-xs text-zinc-300"
+                        className="max-w-[260px] truncate px-4 py-3 text-xs text-zinc-300"
                         title={item.descricao || ''}
                       >
-                        {item.descricao || '-'}
+                        {(() => {
+                          const parsed = parseCaixaCategoria(item.descricao);
+                          if (!parsed.categoria) return parsed.texto || '-';
+                          return (
+                            <>
+                              <span className="font-medium text-brass">{parsed.categoria}</span>
+                              {parsed.texto ? (
+                                <>
+                                  <span className="mx-1.5 text-zinc-600">·</span>
+                                  <span>{parsed.texto}</span>
+                                </>
+                              ) : null}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
@@ -545,16 +632,35 @@ export function CaixaView({
               />
             </Field>
           </div>
-          <Field label="Descrição" htmlFor="caixa-descricao">
-            <input
-              id="caixa-descricao"
-              type="text"
-              placeholder="Ex: Compra de insumos, ajuste de caixa..."
-              value={formDescricao}
-              onChange={(e) => setFormDescricao(e.target.value)}
-              className={inputCls}
-            />
-          </Field>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+            <div className="sm:col-span-5">
+              <Field label="Categoria" htmlFor="caixa-categoria">
+                <select
+                  id="caixa-categoria"
+                  value={formCategoria}
+                  onChange={(e) => setFormCategoria(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">Sem categoria</option>
+                  {CAIXA_CATEGORIES.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className="sm:col-span-7">
+              <Field label="Descrição" htmlFor="caixa-descricao">
+                <input
+                  id="caixa-descricao"
+                  type="text"
+                  placeholder="Ex: Compra de insumos, conta de luz..."
+                  value={formDescricao}
+                  onChange={(e) => setFormDescricao(e.target.value)}
+                  className={inputCls}
+                />
+              </Field>
+            </div>
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label="Quantidade" htmlFor="caixa-qtd">
               <input

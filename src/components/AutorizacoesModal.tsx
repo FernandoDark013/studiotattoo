@@ -1,12 +1,18 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
-import { Ban, Check, Copy, Plus, Trash2 } from 'lucide-react';
+import { Ban, Check, Copy, Plus, Trash2, Users } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { ConviteAcesso, ToastType } from '../types/studio';
+import { ConviteAcesso, ToastType, UserProfileRole } from '../types/studio';
 import {
   CONVITES_SETUP_SQL,
   generateInviteCode,
   isTableMissingError,
 } from '../lib/authInvites';
+import {
+  loadStudioExtras,
+  StudioExtrasState,
+  subscribeStudioExtras,
+  updateStudioExtras,
+} from '../lib/studioStore';
 import { formatDateTime } from '../lib/format';
 import {
   btnPrimaryCls,
@@ -40,6 +46,7 @@ export function AutorizacoesModal({
   currentUserEmail,
   onToast,
 }: AutorizacoesModalProps) {
+  const [tab, setTab] = useState<'codigos' | 'perfis'>('codigos');
   const [convites, setConvites] = useState<ConviteAcesso[]>([]);
   const [loading, setLoading] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -48,12 +55,21 @@ export function AutorizacoesModal({
   const [expiryHours, setExpiryHours] = useState('168');
   const [creating, setCreating] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
+  const [perfilEmail, setPerfilEmail] = useState('');
+  const [perfilRole, setPerfilRole] = useState<UserProfileRole>('Thalia');
+
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: string;
     confirmLabel: string;
     action: () => Promise<void>;
   } | null>(null);
+
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
 
   const loadConvites = useCallback(async () => {
     setLoading(true);
@@ -180,15 +196,147 @@ export function AutorizacoesModal({
     return { label: 'Ativo', cls: 'text-emerald-400' };
   }
 
+  function handleSavePerfil(e: FormEvent) {
+    e.preventDefault();
+    const clean = perfilEmail.trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      onToast('Informe um e-mail válido.', 'error');
+      return;
+    }
+    updateStudioExtras((curr) => ({
+      ...curr,
+      perfis: {
+        ...curr.perfis,
+        [clean]: perfilRole,
+      },
+    }));
+    setPerfilEmail('');
+    onToast(`Perfil "${perfilRole}" vinculado a ${clean}.`, 'success');
+  }
+
+  function handleRemovePerfil(email: string) {
+    updateStudioExtras((curr) => {
+      const next = { ...curr.perfis };
+      delete next[email];
+      return { ...curr, perfis: next };
+    });
+    onToast('Perfil removido (volta ao padrão admin neste dispositivo).', 'info');
+  }
+
+  const perfilEntries = Object.entries(extras.perfis);
+
   return (
     <>
       <Modal
         open={open}
-        title="Autorizações de conta"
+        title="Autorizações e perfis de acesso"
         onClose={onClose}
         maxWidth="max-w-2xl"
       >
-        {needsSetup ? (
+        <div className="mb-5 flex items-center gap-1 rounded-lg border border-line bg-[#09090C] p-1">
+          <button
+            type="button"
+            onClick={() => setTab('codigos')}
+            className={`flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              tab === 'codigos'
+                ? 'bg-brass font-semibold text-[#0B0A08]'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            Códigos de convite
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('perfis')}
+            className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              tab === 'perfis'
+                ? 'bg-brass font-semibold text-[#0B0A08]'
+                : 'text-zinc-400 hover:text-zinc-100'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Perfis de acesso ({perfilEntries.length})
+          </button>
+        </div>
+
+        {tab === 'perfis' ? (
+          <div className="space-y-5">
+            <form
+              onSubmit={handleSavePerfil}
+              className="grid grid-cols-1 gap-3 border-b border-line pb-5 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-6">
+                <Field label="E-mail da conta" htmlFor="perfil-email">
+                  <input
+                    id="perfil-email"
+                    type="email"
+                    required
+                    placeholder="thalia@dark013tattoo.com"
+                    value={perfilEmail}
+                    onChange={(e) => setPerfilEmail(e.target.value)}
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              <div className="sm:col-span-3">
+                <Field label="Perfil" htmlFor="perfil-role">
+                  <select
+                    id="perfil-role"
+                    value={perfilRole}
+                    onChange={(e) => setPerfilRole(e.target.value as UserProfileRole)}
+                    className={inputCls}
+                  >
+                    <option value="admin">Admin (Total)</option>
+                    <option value="Fernando Dark">Fernando Dark</option>
+                    <option value="Thalia">Thalia</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="flex items-end sm:col-span-3">
+                <button type="submit" className={`${btnPrimaryCls} w-full`}>
+                  Vincular
+                </button>
+              </div>
+            </form>
+
+            {perfilEntries.length === 0 ? (
+              <EmptyState
+                title="Nenhum perfil restrito"
+                description="Sem vínculo, a conta entra com visão total de administrador."
+              />
+            ) : (
+              <div className="divide-y divide-line rounded-lg border border-line bg-canvas">
+                {perfilEntries.map(([email, role]) => (
+                  <div key={email} className="flex items-center justify-between gap-3 px-4 py-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-zinc-100">{email}</p>
+                      <p className="text-[11px] text-brass">
+                        {role === 'admin' ? 'Administrador (acesso completo)' : `Artista · ${role}`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePerfil(email)}
+                      title="Remover vínculo"
+                      className={`${iconBtnCls} hover:text-red-400`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <p className="text-[11px] leading-relaxed text-zinc-500">
+              Este controle oculta menus de administração e filtra automaticamente os registros exibidos para cada artista. Para isolamento rígido no banco de dados entre usuários distintos, configure também políticas RLS no painel do Supabase.
+            </p>
+            <div className="flex justify-end border-t border-line pt-4">
+              <button type="button" onClick={onClose} className={btnSecondaryCls}>
+                Fechar
+              </button>
+            </div>
+          </div>
+        ) : needsSetup ? (
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-zinc-300">
               O cadastro aberto já está bloqueado no aplicativo. Para gerar códigos de autorização diretamente por aqui, execute o SQL abaixo uma única vez no{' '}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,10 +11,23 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Check, Pencil, TrendingDown, TrendingUp } from 'lucide-react';
 import { AgendaItem, CaixaItem, SectionId, ServicoItem } from '../types/studio';
-import { formatDate, formatDateTime, formatMoney, parseMoney } from '../lib/format';
-import { btnPrimaryCls, btnSecondaryCls } from './ui';
+import {
+  formatDate,
+  formatDateTime,
+  formatMoney,
+  getLocalDateString,
+  parseMoney,
+  roundMoney,
+} from '../lib/format';
+import {
+  loadStudioExtras,
+  StudioExtrasState,
+  subscribeStudioExtras,
+  updateStudioExtras,
+} from '../lib/studioStore';
+import { btnPrimaryCls, btnSecondaryCls, inputCls } from './ui';
 
 interface DashboardViewProps {
   servicos: ServicoItem[];
@@ -23,6 +36,7 @@ interface DashboardViewProps {
   repasseEstudioPct: number;
   loading: boolean;
   onNavigate: (section: SectionId) => void;
+  artistScope?: string;
 }
 
 export function DashboardView({
@@ -32,9 +46,17 @@ export function DashboardView({
   repasseEstudioPct,
   loading,
   onNavigate,
+  artistScope,
 }: DashboardViewProps) {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [metaInput, setMetaInput] = useState('');
   const repassePct = 100 - repasseEstudioPct;
+
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
 
   const hojeLabel = useMemo(() => {
     const str = new Date().toLocaleDateString('pt-BR', {
@@ -49,11 +71,29 @@ export function DashboardView({
   const stats = useMemo(() => {
     const saldoAtual = caixa.length > 0 ? parseMoney(caixa[0].saldo_final) : 0;
     const totalSaidas = caixa.reduce((sum, item) => sum + parseMoney(item.saidas), 0);
-    const faturamentoBruto = servicos.reduce((sum, sv) => sum + parseMoney(sv.valor_total), 0);
+    const scoped = artistScope ? servicos.filter((s) => s.tatuador_nome === artistScope) : servicos;
+    const faturamentoBruto = scoped.reduce((sum, sv) => sum + parseMoney(sv.valor_total), 0);
+
+    const hoje = new Date();
+    const curYm = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+    const prevDate = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
+    const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+
+    const mesAtualRows = scoped.filter((s) => s.data && s.data.startsWith(curYm));
+    const mesAnteriorRows = scoped.filter((s) => s.data && s.data.startsWith(prevYm));
+    const fatMesAtual = mesAtualRows.reduce((s, r) => s + parseMoney(r.valor_total), 0);
+    const fatMesAnterior = mesAnteriorRows.reduce((s, r) => s + parseMoney(r.valor_total), 0);
+    const variacaoPct =
+      fatMesAnterior > 0
+        ? ((fatMesAtual - fatMesAnterior) / fatMesAnterior) * 100
+        : fatMesAtual > 0
+          ? 100
+          : 0;
+    const ticketMedio = scoped.length > 0 ? faturamentoBruto / scoped.length : 0;
 
     let parteEstudio = 0;
     let repasseThalia = 0;
-    for (const sv of servicos) {
+    for (const sv of scoped) {
       const val = parseMoney(sv.valor_total);
       if (sv.tatuador_nome === 'Thalia') {
         const pct = Number(sv.porcentagem_estudio ?? repasseEstudioPct);
@@ -70,9 +110,14 @@ export function DashboardView({
       parteEstudio,
       repasseThalia,
       totalSaidas,
-      servicosRealizados: servicos.length,
+      servicosRealizados: scoped.length,
+      fatMesAtual,
+      fatMesAnterior,
+      variacaoPct,
+      ticketMedio,
+      scoped,
     };
-  }, [caixa, servicos, repasseEstudioPct]);
+  }, [caixa, servicos, repasseEstudioPct, artistScope]);
 
   const faturamentoMensal = useMemo(() => {
     const hoje = new Date();
@@ -80,7 +125,7 @@ export function DashboardView({
     for (let i = 5; i >= 0; i -= 1) {
       const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1);
       const label = d.toLocaleDateString('pt-BR', { month: 'short' }).replace('.', '');
-      const total = servicos
+      const total = stats.scoped
         .filter((s) => {
           if (!s.data) return false;
           const [ano, mes] = s.data.split('-');
@@ -90,18 +135,53 @@ export function DashboardView({
       out.push({ mes: label, total });
     }
     return out;
-  }, [servicos]);
+  }, [stats.scoped]);
 
   const distribuicaoTipos = useMemo(() => {
-    const tatuagens = servicos.filter((s) => s.tipo === 'Tatuagem').length;
-    const piercings = servicos.filter((s) => s.tipo === 'Piercing').length;
+    const tatuagens = stats.scoped.filter((s) => s.tipo === 'Tatuagem').length;
+    const piercings = stats.scoped.filter((s) => s.tipo === 'Piercing').length;
     return [
       { name: 'Tatuagens', value: tatuagens, color: '#D4B483' },
       { name: 'Piercings', value: piercings, color: '#52525E' },
     ];
-  }, [servicos]);
+  }, [stats.scoped]);
 
-  const recentes = servicos.slice(0, 5);
+  const pendencias = useMemo(() => {
+    const hojeYmd = getLocalDateString();
+    const saldos: Array<{ servico: ServicoItem; valor: number }> = [];
+    const retoques: Array<{ servico: ServicoItem; data: string }> = [];
+    let totalPendente = 0;
+
+    for (const s of stats.scoped) {
+      const extra = extras.servicoExtras[String(s.id)];
+      if (!extra) continue;
+      if (extra.valorPendente > 0) {
+        totalPendente += extra.valorPendente;
+        saldos.push({ servico: s, valor: extra.valorPendente });
+      }
+      if (extra.retornoData && !extra.retornoConcluido) {
+        retoques.push({ servico: s, data: extra.retornoData });
+      }
+    }
+
+    retoques.sort((a, b) => a.data.localeCompare(b.data));
+    const retoquesProximos = retoques.filter((r) => r.data >= hojeYmd || r.data < hojeYmd).slice(0, 4);
+    return {
+      totalPendente,
+      saldos: saldos.slice(0, 4),
+      retoques: retoquesProximos,
+    };
+  }, [stats.scoped, extras.servicoExtras]);
+
+  const metaPct = extras.metaMensal > 0 ? Math.min(100, (stats.fatMesAtual / extras.metaMensal) * 100) : 0;
+
+  function saveMeta() {
+    const next = Math.max(0, roundMoney(metaInput));
+    updateStudioExtras((curr) => ({ ...curr, metaMensal: next }));
+    setEditingMeta(false);
+  }
+
+  const recentes = stats.scoped.slice(0, 5);
 
   const kpis = [
     { label: 'Faturamento bruto', value: formatMoney(stats.faturamentoBruto), tone: 'text-white' },
@@ -173,6 +253,96 @@ export function DashboardView({
               Abrir fluxo de caixa
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Meta mensal + comparação com mês anterior */}
+      <section className="grid grid-cols-1 gap-4 rounded-xl border border-line bg-surface p-5 lg:grid-cols-12 lg:items-center">
+        <div className="lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-sm font-bold text-white">Meta mensal</h2>
+              {!artistScope && !editingMeta && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMetaInput(String(extras.metaMensal));
+                    setEditingMeta(true);
+                  }}
+                  aria-label="Editar meta mensal"
+                  className="rounded p-1 text-zinc-500 transition-colors hover:text-brass"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            {editingMeta ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  step="100"
+                  aria-label="Valor da meta mensal"
+                  value={metaInput}
+                  onChange={(e) => setMetaInput(e.target.value)}
+                  className={`${inputCls} w-28 py-1 font-mono text-xs tabular-nums`}
+                />
+                <button
+                  type="button"
+                  onClick={saveMeta}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-brass text-[#0B0A08]"
+                  aria-label="Salvar meta"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ) : (
+              <span className="font-mono text-xs text-zinc-400 tabular-nums">
+                {formatMoney(stats.fatMesAtual)} / {formatMoney(extras.metaMensal)} ({metaPct.toFixed(0)}%)
+              </span>
+            )}
+          </div>
+          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-zinc-800">
+            <div
+              className="h-full bg-brass transition-all duration-300"
+              style={{ width: `${metaPct}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4 border-t border-line pt-4 sm:grid-cols-3 lg:col-span-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+          <div>
+            <p className="text-[11px] text-zinc-500">Ticket médio</p>
+            <p className="mt-1 font-mono text-sm font-semibold text-white tabular-nums">
+              {formatMoney(stats.ticketMedio)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] text-zinc-500">Vs. mês anterior</p>
+            <p
+              className={`mt-1 inline-flex items-center gap-1 font-mono text-sm font-semibold tabular-nums ${
+                stats.variacaoPct >= 0 ? 'text-emerald-400' : 'text-red-400'
+              }`}
+            >
+              {stats.variacaoPct >= 0 ? (
+                <TrendingUp className="h-3.5 w-3.5" />
+              ) : (
+                <TrendingDown className="h-3.5 w-3.5" />
+              )}
+              {stats.variacaoPct >= 0 ? '+' : ''}
+              {stats.variacaoPct.toFixed(1)}%
+            </p>
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <p className="text-[11px] text-zinc-500">Saldo a receber</p>
+            <p
+              className={`mt-1 font-mono text-sm font-semibold tabular-nums ${
+                pendencias.totalPendente > 0 ? 'text-amber-400' : 'text-zinc-300'
+              }`}
+            >
+              {formatMoney(pendencias.totalPendente)}
+            </p>
           </div>
         </div>
       </section>
@@ -374,6 +544,80 @@ export function DashboardView({
           )}
         </div>
       </section>
+
+      {(pendencias.retoques.length > 0 || pendencias.saldos.length > 0) && (
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-line bg-surface p-6">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <h2 className="font-display text-base font-bold text-white">Retoques e revisões</h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('servicos')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-brass"
+              >
+                Abrir serviços
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {pendencias.retoques.length === 0 ? (
+              <p className="py-4 text-xs text-zinc-500">Nenhum retoque pendente.</p>
+            ) : (
+              <div className="divide-y divide-line">
+                {pendencias.retoques.map(({ servico, data }) => (
+                  <div key={servico.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-zinc-100">{servico.cliente}</p>
+                      <p className="truncate text-xs text-zinc-500">
+                        {servico.tipo} · {servico.tatuador_nome}
+                      </p>
+                    </div>
+                    <span
+                      className={`font-mono text-xs tabular-nums whitespace-nowrap ${
+                        data < getLocalDateString() ? 'text-amber-400' : 'text-zinc-300'
+                      }`}
+                    >
+                      {formatDate(data)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-line bg-surface p-6">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <h2 className="font-display text-base font-bold text-white">Saldos em aberto</h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('clientes')}
+                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-400 hover:text-brass"
+              >
+                Ver clientes
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {pendencias.saldos.length === 0 ? (
+              <p className="py-4 text-xs text-zinc-500">Todos os serviços quitados.</p>
+            ) : (
+              <div className="divide-y divide-line">
+                {pendencias.saldos.map(({ servico, valor }) => (
+                  <div key={servico.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-zinc-100">{servico.cliente}</p>
+                      <p className="truncate text-xs text-zinc-500">
+                        {formatDate(servico.data)} · {servico.tipo}
+                      </p>
+                    </div>
+                    <span className="font-mono text-sm font-medium text-amber-400 tabular-nums whitespace-nowrap">
+                      {formatMoney(valor)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

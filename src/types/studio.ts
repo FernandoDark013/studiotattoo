@@ -3,6 +3,7 @@ export type SectionId =
   | 'caixa'
   | 'servicos'
   | 'agenda'
+  | 'clientes'
   | 'piercing'
   | 'materiais'
   | 'relatorios'
@@ -19,6 +20,24 @@ export const SERVICE_TYPES: ServiceType[] = ['Tatuagem', 'Piercing'];
 
 export type AgendaStatus = 'Agendado' | 'Confirmado' | 'Concluído' | 'Cancelado';
 export const AGENDA_STATUSES: AgendaStatus[] = ['Agendado', 'Confirmado', 'Concluído', 'Cancelado'];
+
+export const CAIXA_CATEGORIES = [
+  'Serviço',
+  'Venda Piercing',
+  'Sinal',
+  'Materiais',
+  'Joias',
+  'Repasse',
+  'Aluguel',
+  'Energia / Água',
+  'Marketing',
+  'Manutenção',
+  'Outros',
+] as const;
+
+export type CaixaCategory = (typeof CAIXA_CATEGORIES)[number];
+
+export type UserProfileRole = 'admin' | 'Fernando Dark' | 'Thalia';
 
 export const UNIT_OPTIONS = [
   { value: '', label: 'Nenhuma' },
@@ -127,6 +146,8 @@ export interface PrefillServicoFromAgenda {
   tatuador_nome: string;
   tipo: string;
   descricao: string;
+  valorEstimado?: number;
+  sinalValor?: number;
 }
 
 export interface ConviteAcesso {
@@ -141,3 +162,68 @@ export interface ConviteAcesso {
   usado_por_email: string | null;
 }
 
+export interface ClienteFicha {
+  id: string;
+  nome: string;
+  telefone: string;
+  instagram: string;
+  dataNascimento: string;
+  alergias: string;
+  observacoes: string;
+  criadoEm: string;
+}
+
+export interface AnamneseTermo {
+  id: string;
+  clienteNome: string;
+  clienteCpf: string;
+  dataNascimento: string;
+  menorIdade: boolean;
+  responsavelNome: string;
+  responsavelCpf: string;
+  profissional: string;
+  servicoTipo: string;
+  localCorpo: string;
+  alergias: string;
+  medicamentos: string;
+  condicoes: string[];
+  autorizaImagem: boolean;
+  assinaturaDataUrl: string;
+  criadoEm: string;
+}
+
+export interface SessaoFoto {
+  id: string;
+  clienteNome: string;
+  categoria: 'Referência' | 'Decalque' | 'Finalizada' | 'Cicatrização';
+  titulo: string;
+  data: string;
+  dataUrl: string;
+}
+
+export interface AgendaExtra {
+  agendaId: number;
+  sinalValor: number;
+  sinalPago: boolean;
+  telefone?: string;
+}
+
+export interface ServicoExtra {
+  servicoId: number;
+  sinalDescontado: number;
+  valorPendente: number;
+  retornoData: string;
+  retornoConcluido: boolean;
+  telefone?: string;
+}
+
+export interface FechamentoRepasse {
+  id: string;
+  mesAno: string;
+  profissional: string;
+  totalBruto: number;
+  parteEstudio: number;
+  valorRepasse: number;
+  qtdServicos: number;
+  fechadoEm: string;
+}

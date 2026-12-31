@@ -8,7 +8,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Pencil, Trash2 } from 'lucide-react';
+import { FileDown, Pencil, Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { PiercingItem, ToastType, VendaPiercingItem } from '../types/studio';
 import {
@@ -20,6 +20,13 @@ import {
   toLocalYearMonth,
 } from '../lib/format';
 import { registrarEntradaCaixa, registrarSaidaCaixa } from '../lib/caixa';
+import { downloadListaComprasPdf } from '../lib/pdfExtras';
+import {
+  loadStudioExtras,
+  StudioExtrasState,
+  subscribeStudioExtras,
+  updateStudioExtras,
+} from '../lib/studioStore';
 import {
   btnPrimaryCls,
   btnSecondaryCls,
@@ -62,6 +69,8 @@ export function PiercingView({
   const [formQtd, setFormQtd] = useState('0');
   const [formPreco, setFormPreco] = useState('0');
   const [formCusto, setFormCusto] = useState('0');
+  const [formMinimo, setFormMinimo] = useState('3');
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
 
   const [confirmState, setConfirmState] = useState<{
     message: string;
@@ -69,6 +78,10 @@ export function PiercingView({
     destructive?: boolean;
     action: () => Promise<void>;
   } | null>(null);
+
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -102,6 +115,7 @@ export function PiercingView({
     setFormQtd('0');
     setFormPreco('0');
     setFormCusto('0');
+    setFormMinimo('3');
     setModalOpen(true);
   }, []);
 
@@ -115,6 +129,7 @@ export function PiercingView({
     setFormQtd(String(item.quantidade));
     setFormPreco(String(parseMoney(item.preco_venda)));
     setFormCusto(String(parseMoney(item.custo_unitario)));
+    setFormMinimo(String(extras.minEstoquePiercings[String(item.id)] ?? 3));
     setModalOpen(true);
   }
 
@@ -124,6 +139,7 @@ export function PiercingView({
     const quantidade = parseInt(formQtd, 10);
     const preco_venda = roundMoney(formPreco);
     const custo_unitario = roundMoney(formCusto);
+    const minimo = Math.max(0, parseInt(formMinimo, 10) || 0);
 
     if (!nome) {
       onToast('Nome é obrigatório.', 'error');
@@ -141,6 +157,7 @@ export function PiercingView({
     setSaving(true);
     try {
       const dataHoje = getLocalDateString();
+      let targetId: number | null = editing ? editing.id : null;
       if (editing) {
         const diff = quantidade - editing.quantidade;
         const { error } = await supabase
@@ -157,10 +174,13 @@ export function PiercingView({
         }
         onToast('Piercing atualizado.', 'success');
       } else {
-        const { error } = await supabase
+        const { data: inserted, error } = await supabase
           .from('piercings_estoque')
-          .insert([{ nome, quantidade, preco_venda, custo_unitario }]);
+          .insert([{ nome, quantidade, preco_venda, custo_unitario }])
+          .select('id')
+          .single();
         if (error) throw error;
+        targetId = inserted?.id ?? null;
         if (quantidade * custo_unitario > 0) {
           await registrarSaidaCaixa(
             dataHoje,
@@ -169,6 +189,15 @@ export function PiercingView({
           );
         }
         onToast('Piercing adicionado ao estoque.', 'success');
+      }
+      if (targetId !== null) {
+        updateStudioExtras((curr) => ({
+          ...curr,
+          minEstoquePiercings: {
+            ...curr.minEstoquePiercings,
+            [String(targetId)]: minimo,
+          },
+        }));
       }
       setModalOpen(false);
       await loadData();
@@ -312,6 +341,42 @@ export function PiercingView({
   const totalVendaPreview = selectedPiercing
     ? parseMoney(selectedPiercing.preco_venda) * (parseInt(vendaQtd, 10) || 0)
     : 0;
+
+  const getMinimo = useCallback(
+    (id: number) => extras.minEstoquePiercings[String(id)] ?? 3,
+    [extras.minEstoquePiercings],
+  );
+
+  const itensRepor = useMemo(
+    () =>
+      estoque
+        .filter((p) => p.quantidade <= getMinimo(p.id))
+        .map((p) => {
+          const min = getMinimo(p.id);
+          return {
+            categoria: 'Piercing',
+            nome: p.nome,
+            atual: p.quantidade,
+            minimo: min,
+            sugerido: Math.max(1, min * 2 - p.quantidade),
+            custoUnit: parseMoney(p.custo_unitario),
+          };
+        }),
+    [estoque, getMinimo],
+  );
+
+  async function handleExportListaCompras() {
+    if (itensRepor.length === 0) {
+      onToast('Todas as joias estão acima do estoque mínimo.', 'info');
+      return;
+    }
+    try {
+      await downloadListaComprasPdf(itensRepor);
+      onToast('Lista de reposição PDF gerada.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao gerar PDF.', 'error');
+    }
+  }
 
   const { totalUnidades, valorEstoque } = useMemo(
     () => ({
@@ -495,16 +560,27 @@ export function PiercingView({
       <section className="overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
           <h2 className="font-display text-base font-bold text-white">Estoque de piercings</h2>
-          <button type="button" onClick={requestPopularExemplos} className={btnSecondaryCls}>
-            Popular exemplos
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportListaCompras}
+              className={btnSecondaryCls}
+            >
+              <FileDown className="h-4 w-4" />
+              Lista de compras{itensRepor.length > 0 ? ` (${itensRepor.length})` : ''}
+            </button>
+            <button type="button" onClick={requestPopularExemplos} className={btnSecondaryCls}>
+              Popular exemplos
+            </button>
+          </div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[600px] border-collapse text-left text-sm">
+          <table className="w-full min-w-[660px] border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-line bg-[#0B0B0E] text-xs font-medium text-zinc-400">
                 <th className="px-4 py-3">Nome</th>
                 <th className="px-4 py-3 text-right">Quantidade</th>
+                <th className="px-4 py-3 text-right">Mínimo</th>
                 <th className="px-4 py-3 text-right">Preço venda</th>
                 <th className="px-4 py-3 text-right">Custo unitário</th>
                 <th className="px-4 py-3 text-right">Ações</th>
@@ -512,10 +588,10 @@ export function PiercingView({
             </thead>
             <tbody>
               {loading ? (
-                <TableSkeleton cols={5} rows={4} />
+                <TableSkeleton cols={6} rows={4} />
               ) : estoque.length === 0 ? (
                 <tr>
-                  <td colSpan={5}>
+                  <td colSpan={6}>
                     <EmptyState
                       title="Estoque vazio"
                       description="Adicione joias ou use os exemplos iniciais para começar a vender."
@@ -525,38 +601,44 @@ export function PiercingView({
                   </td>
                 </tr>
               ) : (
-                estoque.map((p) => (
-                  <tr
-                    key={p.id}
-                    className="border-b border-line/70 transition-colors last:border-b-0 hover:bg-surface-raised"
-                  >
-                    <td className="px-4 py-3 text-xs font-medium text-zinc-100">{p.nome}</td>
-                    <td
-                      className={`px-4 py-3 text-right font-mono text-xs tabular-nums ${
-                        p.quantidade === 0
-                          ? 'text-red-400'
-                          : p.quantidade <= 3
-                            ? 'text-amber-400'
-                            : 'text-zinc-300'
-                      }`}
+                estoque.map((p) => {
+                  const min = getMinimo(p.id);
+                  const isLow = p.quantidade <= min && p.quantidade > 0;
+                  return (
+                    <tr
+                      key={p.id}
+                      className="border-b border-line/70 transition-colors last:border-b-0 hover:bg-surface-raised"
                     >
-                      {p.quantidade}
-                      {p.quantidade === 0 ? (
-                        <span className="ml-1.5 font-sans text-[11px] text-red-400">
-                          · Esgotado
-                        </span>
-                      ) : p.quantidade <= 3 ? (
-                        <span className="ml-1.5 font-sans text-[11px] text-amber-400">
-                          · Baixo
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-zinc-100 tabular-nums">
-                      {formatMoney(p.preco_venda)}
-                    </td>
-                    <td className="px-4 py-3 text-right font-mono text-xs text-zinc-400 tabular-nums">
-                      {formatMoney(p.custo_unitario)}
-                    </td>
+                      <td className="px-4 py-3 text-xs font-medium text-zinc-100">{p.nome}</td>
+                      <td
+                        className={`px-4 py-3 text-right font-mono text-xs tabular-nums ${
+                          p.quantidade === 0
+                            ? 'text-red-400'
+                            : isLow
+                              ? 'text-amber-400'
+                              : 'text-zinc-300'
+                        }`}
+                      >
+                        {p.quantidade}
+                        {p.quantidade === 0 ? (
+                          <span className="ml-1.5 font-sans text-[11px] text-red-400">
+                            · Esgotado
+                          </span>
+                        ) : isLow ? (
+                          <span className="ml-1.5 font-sans text-[11px] text-amber-400">
+                            · Repor
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-zinc-500 tabular-nums">
+                        {min}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-zinc-100 tabular-nums">
+                        {formatMoney(p.preco_venda)}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono text-xs text-zinc-400 tabular-nums">
+                        {formatMoney(p.custo_unitario)}
+                      </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-1">
                         <button
@@ -593,7 +675,8 @@ export function PiercingView({
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -681,6 +764,8 @@ export function PiercingView({
                 className={`${inputCls} font-mono tabular-nums`}
               />
             </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
             <Field label="Preço venda (R$)" htmlFor="piercing-preco">
               <input
                 id="piercing-preco"
@@ -692,15 +777,26 @@ export function PiercingView({
                 className={`${inputCls} font-mono tabular-nums`}
               />
             </Field>
+            <Field label="Custo unitário (R$)" htmlFor="piercing-custo">
+              <input
+                id="piercing-custo"
+                type="number"
+                min="0"
+                step="0.01"
+                value={formCusto}
+                onChange={(e) => setFormCusto(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </Field>
           </div>
-          <Field label="Custo unitário (R$)" htmlFor="piercing-custo">
+          <Field label="Estoque mínimo (alerta de reposição)" htmlFor="piercing-min">
             <input
-              id="piercing-custo"
+              id="piercing-min"
               type="number"
               min="0"
-              step="0.01"
-              value={formCusto}
-              onChange={(e) => setFormCusto(e.target.value)}
+              step="1"
+              value={formMinimo}
+              onChange={(e) => setFormMinimo(e.target.value)}
               className={`${inputCls} font-mono tabular-nums`}
             />
           </Field>

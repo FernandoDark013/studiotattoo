@@ -1,27 +1,56 @@
-import { ChangeEvent, useMemo, useRef, useState } from 'react';
-import { Download, RefreshCw, Upload } from 'lucide-react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, Download, FileDown, RefreshCw, Upload } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { CaixaItem, ServicoItem, ToastType } from '../types/studio';
+import { CaixaItem, FechamentoRepasse, ServicoItem, ToastType } from '../types/studio';
 import {
   formatMoney,
   formatMonthYear,
   getLocalDateString,
   parseMoney,
+  roundMoney,
 } from '../lib/format';
-import { recalcularTodosSaldosCaixa } from '../lib/caixa';
-import { btnPrimaryCls, btnSecondaryCls, ConfirmDialog } from './ui';
+import { recalcularTodosSaldosCaixa, registrarSaidaCaixa } from '../lib/caixa';
+import { downloadFechamentoRepassePdf } from '../lib/pdfExtras';
+import {
+  loadStudioExtras,
+  makeLocalId,
+  StudioExtrasState,
+  subscribeStudioExtras,
+  updateStudioExtras,
+} from '../lib/studioStore';
+import { formatCaixaDescricao } from '../lib/studioTools';
+import { btnPrimaryCls, btnSecondaryCls, ConfirmDialog, inputCls } from './ui';
 
 export function RelatoriosView({
   servicos,
   caixa,
   repasseEstudioPct,
+  onToast,
+  onDataChange,
+  artistScope,
 }: {
   servicos: ServicoItem[];
   caixa: CaixaItem[];
   repasseEstudioPct: number;
+  onToast: (message: string, type?: ToastType) => void;
+  onDataChange: () => void;
+  artistScope?: string;
 }) {
   const repassePct = 100 - repasseEstudioPct;
   const [bannerImgFailed, setBannerImgFailed] = useState(false);
+  const [extras, setExtras] = useState<StudioExtrasState>(() => loadStudioExtras());
+  const [mesFechamento, setMesFechamento] = useState(() => getLocalDateString().slice(0, 7));
+  const [closingBusy, setClosingBusy] = useState(false);
+  const [confirmFechar, setConfirmFechar] = useState(false);
+
+  useEffect(() => {
+    return subscribeStudioExtras(() => setExtras(loadStudioExtras()));
+  }, []);
+
+  const scopedServicos = useMemo(
+    () => (artistScope ? servicos.filter((s) => s.tatuador_nome === artistScope) : servicos),
+    [servicos, artistScope],
+  );
 
   const resumo = useMemo(() => {
     const porTatuador = new Map<string, number>();
@@ -29,7 +58,7 @@ export function RelatoriosView({
     let parteEstudio = 0;
     const diasPorMes = new Map<string, Set<string>>();
 
-    for (const sv of servicos) {
+    for (const sv of scopedServicos) {
       const val = parseMoney(sv.valor_total);
       const nome = sv.tatuador_nome || 'Não informado';
       porTatuador.set(nome, (porTatuador.get(nome) || 0) + val);
@@ -62,7 +91,102 @@ export function RelatoriosView({
       totalSaidas,
       meses,
     };
-  }, [servicos, caixa, repasseEstudioPct]);
+  }, [scopedServicos, caixa, repasseEstudioPct]);
+
+  const thaliaDoMes = useMemo(() => {
+    const lista = servicos.filter(
+      (s) => s.tatuador_nome === 'Thalia' && s.data && s.data.startsWith(mesFechamento),
+    );
+    let totalBruto = 0;
+    let parteEstudio = 0;
+    let valorRepasse = 0;
+    for (const s of lista) {
+      const val = parseMoney(s.valor_total);
+      const pct = Number(s.porcentagem_estudio ?? repasseEstudioPct);
+      const est = val * (pct / 100);
+      totalBruto += val;
+      parteEstudio += est;
+      valorRepasse += val - est;
+    }
+    return {
+      lista,
+      totalBruto: roundMoney(totalBruto),
+      parteEstudio: roundMoney(parteEstudio),
+      valorRepasse: roundMoney(valorRepasse),
+    };
+  }, [servicos, mesFechamento, repasseEstudioPct]);
+
+  const fechamentoExistente = useMemo(
+    () =>
+      extras.fechamentos.find(
+        (f) => f.profissional === 'Thalia' && f.mesAno === mesFechamento,
+      ) || null,
+    [extras.fechamentos, mesFechamento],
+  );
+
+  async function handleExportExtrato() {
+    const fech: FechamentoRepasse = fechamentoExistente || {
+      id: `preview-${mesFechamento}`,
+      mesAno: mesFechamento,
+      profissional: 'Thalia',
+      totalBruto: thaliaDoMes.totalBruto,
+      parteEstudio: thaliaDoMes.parteEstudio,
+      valorRepasse: thaliaDoMes.valorRepasse,
+      qtdServicos: thaliaDoMes.lista.length,
+      fechadoEm: new Date().toISOString(),
+    };
+    try {
+      await downloadFechamentoRepassePdf(fech, thaliaDoMes.lista, repasseEstudioPct);
+      onToast('Extrato de repasse PDF gerado.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao gerar PDF.', 'error');
+    }
+  }
+
+  async function handleConfirmFechamento() {
+    setConfirmFechar(false);
+    if (thaliaDoMes.valorRepasse <= 0) {
+      onToast('Não há repasse positivo neste mês para lançar.', 'warning');
+      return;
+    }
+    setClosingBusy(true);
+    try {
+      const novo: FechamentoRepasse = {
+        id: makeLocalId('fech'),
+        mesAno: mesFechamento,
+        profissional: 'Thalia',
+        totalBruto: thaliaDoMes.totalBruto,
+        parteEstudio: thaliaDoMes.parteEstudio,
+        valorRepasse: thaliaDoMes.valorRepasse,
+        qtdServicos: thaliaDoMes.lista.length,
+        fechadoEm: new Date().toISOString(),
+      };
+      await registrarSaidaCaixa(
+        getLocalDateString(),
+        novo.valorRepasse,
+        formatCaixaDescricao(
+          'Repasse',
+          `Fechamento mensal Thalia (${formatMonthYear(mesFechamento)}) - ${novo.qtdServicos} serviços`,
+        ),
+      );
+      updateStudioExtras((curr) => ({
+        ...curr,
+        fechamentos: [
+          novo,
+          ...curr.fechamentos.filter(
+            (f) => !(f.profissional === 'Thalia' && f.mesAno === mesFechamento),
+          ),
+        ],
+      }));
+      await downloadFechamentoRepassePdf(novo, thaliaDoMes.lista, repasseEstudioPct);
+      onDataChange();
+      onToast('Mês fechado, saída lançada no caixa e PDF baixado.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Erro ao fechar mês.', 'error');
+    } finally {
+      setClosingBusy(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -146,6 +270,113 @@ export function RelatoriosView({
         </div>
       </section>
 
+      {(!artistScope || artistScope === 'Thalia') && (
+        <section className="rounded-xl border border-line bg-surface p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                Fechamento mensal de repasse — Thalia
+              </h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Calcule o repasse do mês, gere o extrato em PDF e registre a saída no caixa em 1 clique.
+              </p>
+            </div>
+            <input
+              type="month"
+              aria-label="Mês do fechamento"
+              value={mesFechamento}
+              onChange={(e) => setMesFechamento(e.target.value)}
+              className={`${inputCls} w-auto py-2 font-mono`}
+            />
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+            <div>
+              <p className="text-xs text-zinc-500">Serviços no mês</p>
+              <p className="mt-1 font-mono text-lg font-semibold text-white tabular-nums">
+                {thaliaDoMes.lista.length}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500">Total bruto</p>
+              <p className="mt-1 font-mono text-lg font-semibold text-white tabular-nums">
+                {formatMoney(thaliaDoMes.totalBruto)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500">Parte do estúdio</p>
+              <p className="mt-1 font-mono text-lg font-semibold text-emerald-400 tabular-nums">
+                {formatMoney(thaliaDoMes.parteEstudio)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-zinc-500">Repasse líquido</p>
+              <p className="mt-1 font-mono text-lg font-semibold text-brass tabular-nums">
+                {formatMoney(thaliaDoMes.valorRepasse)}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+            {fechamentoExistente ? (
+              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+                <CheckCircle2 className="h-4 w-4" />
+                Mês fechado em {new Date(fechamentoExistente.fechadoEm).toLocaleDateString('pt-BR')} ({formatMoney(fechamentoExistente.valorRepasse)})
+              </p>
+            ) : (
+              <p className="text-xs text-zinc-500">
+                Mês ainda em aberto para {formatMonthYear(mesFechamento)}.
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleExportExtrato}
+                className={btnSecondaryCls}
+              >
+                <FileDown className="h-4 w-4" />
+                Extrato PDF
+              </button>
+              {!artistScope && (
+                <button
+                  type="button"
+                  disabled={closingBusy || thaliaDoMes.valorRepasse <= 0 || Boolean(fechamentoExistente)}
+                  onClick={() => setConfirmFechar(true)}
+                  className={btnPrimaryCls}
+                >
+                  {closingBusy
+                    ? 'Fechando...'
+                    : fechamentoExistente
+                      ? 'Repasse já lançado'
+                      : 'Fechar mês e lançar saída'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {extras.fechamentos.length > 0 && (
+            <div className="mt-5 border-t border-line pt-4">
+              <p className="mb-2 text-xs font-medium text-zinc-400">Histórico de fechamentos</p>
+              <div className="divide-y divide-line">
+                {extras.fechamentos.slice(0, 6).map((f) => (
+                  <div
+                    key={f.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                  >
+                    <span className="capitalize text-zinc-200">
+                      {formatMonthYear(f.mesAno)} · {f.profissional} ({f.qtdServicos} serv.)
+                    </span>
+                    <span className="font-mono text-brass tabular-nums">
+                      {formatMoney(f.valorRepasse)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       <section className="rounded-xl border border-line bg-surface p-6">
         <h2 className="mb-4 font-display text-base font-bold text-white">Dias trabalhados por mês</h2>
         {resumo.meses.length === 0 ? (
@@ -163,6 +394,15 @@ export function RelatoriosView({
           </div>
         )}
       </section>
+
+      <ConfirmDialog
+        open={confirmFechar}
+        title="Confirmar fechamento de repasse"
+        message={`Registrar uma saída de ${formatMoney(thaliaDoMes.valorRepasse)} no caixa referente ao repasse da Thalia em ${formatMonthYear(mesFechamento)} e baixar o PDF?`}
+        confirmLabel="Fechar mês"
+        onCancel={() => setConfirmFechar(false)}
+        onConfirm={handleConfirmFechamento}
+      />
     </div>
   );
 }
