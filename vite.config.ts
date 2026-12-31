@@ -15,7 +15,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
-          id: '/',
+          id: '/studiotattoo/',
           name: 'DARK013TATTOO - Gestão Profissional',
           short_name: 'DARK013',
           description:
@@ -23,8 +23,8 @@ export default defineConfig(() => {
           theme_color: '#070708',
           background_color: '#070708',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: '/studiotattoo/',
+          scope: '/studiotattoo/',
           icons: [
             {
               src: '/pwa-192x192.png',
