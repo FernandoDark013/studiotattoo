@@ -1,0 +1,6 @@
+{
+  "name": "DARK013TATTOO - Código Corrigido",
+  "description": "Painel para visualizar, copiar e baixar os arquivos index.html, style.css e script.js corrigidos do sistema DARK013TATTOO.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>DARK013TATTOO - Gestão Profissional</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+</head>
+<body>
+
+<!-- ==================== CONTAINER DE AUTENTICAÇÃO ==================== -->
+<div id="auth-container" class="auth-container">
+    <div class="auth-card">
+        <div class="auth-header">
+            <h1><i class="fas fa-skull"></i> DARK013TATTOO</h1>
+            <p>Acesse sua conta ou crie uma nova</p>
+        </div>
+
+        <div class="auth-tabs">
+            <button type="button" id="tab-login" class="auth-tab active">Login</button>
+            <button type="button" id="tab-signup" class="auth-tab">Criar conta</button>
+        </div>
+
+        <!-- Formulário de Login -->
+        <form id="login-form" class="auth-form active">
+            <div class="form-group">
+                <label for="login-email"><i class="fas fa-envelope"></i> E-mail</label>
+                <input type="email" id="login-email" placeholder="seu@email.com" autocomplete="email" required>
+            </div>
+            <div class="form-group">
+                <label for="login-password"><i class="fas fa-lock"></i> Senha</label>
+                <input type="password" id="login-password" placeholder="••••••••" autocomplete="current-password" required>
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">
+                <i class="fas fa-sign-in-alt"></i> Entrar
+            </button>
+            <p id="login-error" class="auth-error"></p>
+        </form>
+
+        <!-- Formulário de Cadastro -->
+        <form id="signup-form" class="auth-form">
+            <div class="form-group">
+                <label for="signup-email"><i class="fas fa-envelope"></i> E-mail</label>
+                <input type="email" id="signup-email" placeholder="seu@email.com" autocomplete="email" required>
+            </div>
+            <div class="form-group">
+                <label for="signup-password"><i class="fas fa-lock"></i> Senha</label>
+                <input type="password" id="signup-password" placeholder="Mínimo 6 caracteres" autocomplete="new-password" minlength="6" required>
+            </div>
+            <div class="form-group">
+                <label for="signup-password-confirm"><i class="fas fa-check-circle"></i> Confirmar senha</label>
+                <input type="password" id="signup-password-confirm" placeholder="Repita a senha" autocomplete="new-password" minlength="6" required>
+            </div>
+            <button type="submit" class="btn btn-success btn-block">
+                <i class="fas fa-user-plus"></i> Criar conta
+            </button>
+            <p id="signup-error" class="auth-error"></p>
+        </form>
+
+        <div class="auth-footer">
+            <small>© Seus dados estão protegidos por autenticação Supabase</small>
+        </div>
+    </div>
+</div>
+
+<!-- ==================== CONTEÚDO PRINCIPAL (visível após login) ==================== -->
+<div id="app-content" style="display: none;">
+    <main class="container">
+        <header>
+            <div class="header-row">
+                <div>
+                    <h1><i class="fas fa-skull"></i> DARK013TATTOO</h1>
+                    <p>Tatuagens e Body Piercings | Studio | 2026</p>
+                </div>
+                <div class="header-actions">
+                    <button type="button" id="btn-config-repasse" class="btn btn-sm" title="Configurar repasse Thalia">
+                        <i class="fas fa-cog"></i> Repasse
+                    </button>
+                    <span id="user-email-display" class="user-email"></span>
+                    <button type="button" id="btn-logout" class="btn btn-danger btn-sm">
+                        <i class="fas fa-sign-out-alt"></i> Sair
+                    </button>
+                </div>
+            </div>
+            <div class="status-bar">
+                <span id="status-nuvem" class="status-badge"><i class="fas fa-spinner fa-pulse"></i> Conectando...</span>
+            </div>
+        </header>
+
+        <nav class="nav" aria-label="Navegação principal">
+            <button type="button" class="active" data-section="dashboard"><i class="fas fa-chart-line"></i> Dashboard</button>
+            <button type="button" data-section="caixa"><i class="fas fa-wallet"></i> Caixa</button>
+            <button type="button" data-section="servicos"><i class="fas fa-paint-brush"></i> Serviços</button>
+            <button type="button" data-section="agenda"><i class="fas fa-calendar-alt"></i> Agenda</button>
+            <button type="button" data-section="piercing"><i class="fas fa-gem"></i> Piercing</button>
+            <button type="button" data-section="materiais"><i class="fas fa-boxes"></i> Materiais</button>
+            <button type="button" data-section="relatorios"><i class="fas fa-chart-bar"></i> Relatórios</button>
+            <button type="button" data-section="backup"><i class="fas fa-database"></i> Backup</button>
+        </nav>
+
+        <div id="alert-container" aria-live="polite"></div>
+
+        <!-- DASHBOARD -->
+        <section id="dashboard" class="section active">
+            <div class="card">
+                <h2><i class="fas fa-tachometer-alt"></i> Dashboard</h2>
+                <div class="grid">
+                    <div class="stat"><p>Saldo Atual</p><h3 id="saldo-atual">R$ 0,00</h3></div>
+                    <div class="stat"><p>Faturamento Bruto</p><h3 id="faturamento-bruto">R$ 0,00</h3></div>
+                    <div class="stat"><p>Parte do Estúdio</p><h3 id="parte-estudio">R$ 0,00</h3></div>
+                    <div class="stat"><p>Repasse Thalia (<span id="dash-repasse-percent">70</span>%)</p><h3 id="repasse-thalia">R$ 0,00</h3></div>
+                    <div class="stat"><p>Total Saídas</p><h3 id="total-saidas">R$ 0,00</h3></div>
+                    <div class="stat"><p>Serviços Realizados</p><h3 id="servicos-realizados">0</h3></div>
+                </div>
+            </div>
+            <div class="grid">
+                <div class="card"><h3>Faturamento Mensal</h3><canvas id="chart-faturamento"></canvas></div>
+                <div class="card"><h3>Distribuição por Tipo</h3><canvas id="chart-tipos"></canvas></div>
+            </div>
+            <div class="grid">
+                <div class="card"><h3>Últimos Serviços</h3><div id="servicos-recentes" class="simple-list"></div></div>
+                <div class="card"><h3>Próximos Agendamentos</h3><div id="proximos-agendamentos" class="simple-list"></div></div>
+            </div>
+        </section>
+
+        <!-- CAIXA -->
+        <section id="caixa" class="section">
+            <div class="card">
+                <h2><i class="fas fa-exchange-alt"></i> Fluxo de Caixa</h2>
+                <div class="filters">
+                    <button type="button" class="btn btn-primary" id="btn-novo-caixa"><i class="fas fa-plus"></i> Novo Lançamento</button>
+                    <button type="button" id="btn-recalcular-saldos" class="btn btn-secondary"><i class="fas fa-calculator"></i> Recalcular Saldos</button>
+                    <input type="text" id="search-caixa" placeholder="Buscar por descrição..." class="filter-grow">
+                </div>
+                <div class="filters filters-secondary">
+                    <label for="filtro-caixa-inicio">Período:</label>
+                    <input type="date" id="filtro-caixa-inicio" aria-label="Data inicial">
+                    <input type="date" id="filtro-caixa-fim" aria-label="Data final">
+                    <button type="button" class="btn btn-info" id="btn-filtrar-caixa"><i class="fas fa-filter"></i> Filtrar</button>
+                    <button type="button" class="btn btn-warning" id="btn-limpar-filtros-caixa"><i class="fas fa-times"></i> Limpar</button>
+                </div>
+                <div id="caixa-resumo-mensal"></div>
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Data</th><th>Entradas</th><th>Saídas</th><th>Saldo Inicial</th><th>Saldo Final</th>
+                                <th>Qtd</th><th>Un.</th><th>Descrição</th><th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="caixa-tbody"><tr><td colspan="9">Carregando...</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="scroll-hint"><i class="fas fa-arrows-alt-h"></i> Deslize para ver mais colunas</div>
+                <div id="caixa-paginacao" class="paginacao-container"></div>
+            </div>
+        </section>
+
+        <!-- SERVIÇOS -->
+        <section id="servicos" class="section">
+            <div class="card">
+                <h2><i class="fas fa-paint-brush"></i> Serviços Realizados</h2>
+                <div class="filters">
+                    <button type="button" class="btn btn-primary" id="btn-novo-servico">+ Novo Serviço</button>
+                    <select id="filtro-tatuador-servico" aria-label="Filtrar por tatuador">
+                        <option value="">Tatuador: Todos</option>
+                        <option>Fernando Dark</option>
+                        <option>Thalia</option>
+                    </select>
+                    <select id="filtro-tipo-servico" aria-label="Filtrar por tipo">
+                        <option value="">Tipo: Todos</option>
+                        <option>Tatuagem</option>
+                        <option>Piercing</option>
+                    </select>
+                    <select id="filtro-pagamento" aria-label="Filtrar por pagamento">
+                        <option value="">Pagamento: Todos</option>
+                        <option>PIX</option>
+                        <option>Dinheiro</option>
+                        <option>Cartão</option>
+                    </select>
+                    <input type="date" id="filtro-data-servico" aria-label="Filtrar por data">
+                    <button type="button" class="btn btn-info btn-sm" id="limpar-filtros-servicos">Limpar</button>
+                    <input type="text" id="search-servicos" placeholder="Buscar por cliente..." class="filter-grow">
+                </div>
+                <div class="table-wrapper">
+                    <table id="tabela-servicos">
+                        <thead>
+                            <tr>
+                                <th>Data</th><th>Cliente</th><th>Tatuador</th><th>Tipo</th><th>Descrição</th>
+                                <th>Valor</th><th>Estúdio (<span id="servicos-estudio-percent">30</span>%)</th>
+                                <th>Repasse</th><th>Pagamento</th><th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="servicos-tbody">
+                            <tr><td colspan="10" class="loading-cell"><i class="fas fa-spinner fa-pulse"></i> Carregando serviços...</td></tr>
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <th colspan="5"><strong>TOTAIS (FILTRADOS)</strong></th>
+                                <td id="servicos-total-valor">R$ 0,00</td>
+                                <td id="servicos-total-estudio">R$ 0,00</td>
+                                <td id="servicos-total-repasse">R$ 0,00</td>
+                                <th colspan="2"></th>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+                <div class="scroll-hint"><i class="fas fa-arrows-alt-h"></i> Deslize para ver mais colunas</div>
+                <div id="servicos-paginacao" class="paginacao-container"></div>
+            </div>
+        </section>
+
+        <!-- AGENDA -->
+        <section id="agenda" class="section">
+            <div class="card">
+                <h2><i class="fas fa-calendar-alt"></i> Agenda</h2>
+                <div class="filters">
+                    <button type="button" class="btn btn-primary" id="btn-novo-agendamento">+ Novo Agendamento</button>
+                    <select id="filtro-tatuador-agenda" aria-label="Filtrar por tatuador">
+                        <option value="">Tatuador: Todos</option>
+                        <option>Fernando Dark</option>
+                        <option>Thalia</option>
+                    </select>
+                    <select id="filtro-status-agenda" aria-label="Filtrar por status">
+                        <option value="">Status: Todos</option>
+                        <option>Agendado</option>
+                        <option>Confirmado</option>
+                        <option>Concluído</option>
+                        <option>Cancelado</option>
+                    </select>
+                    <input type="date" id="filtro-data-agenda" aria-label="Filtrar por data">
+                    <button type="button" class="btn btn-info btn-sm" id="filtrar-agenda-hoje">Hoje</button>
+                    <button type="button" class="btn btn-warning btn-sm" id="limpar-filtros-agenda">Limpar</button>
+                </div>
+                <div class="table-wrapper">
+                    <table>
+                        <thead><tr><th>Data</th><th>Hora</th><th>Cliente</th><th>Tatuador</th><th>Tipo</th><th>Status</th><th>Obs</th><th>Ações</th></tr></thead>
+                        <tbody id="agenda-tbody"><tr><td colspan="8">Carregando...</td></tr></tbody>
+                    </table>
+                </div>
+                <div class="scroll-hint"><i class="fas fa-arrows-alt-h"></i> Deslize para ver mais colunas</div>
+                <div id="agenda-paginacao" class="paginacao-container"></div>
+            </div>
+        </section>
+
+        <!-- PIERCING -->
+        <section id="piercing" class="section">
+            <div class="card">
+                <h2><i class="fas fa-gem"></i> Piercings</h2>
+
+                <!-- Bloco de Análise -->
+                <div id="piercing-analise">
+                    <div id="piercing-resumo" class="analise-grid"></div>
+                    <div class="chart-box">
+                        <h3><i class="fas fa-chart-bar"></i> Vendas de Piercings (últimos 6 meses)</h3>
+                        <canvas id="chart-piercing-vendas" height="100"></canvas>
+                    </div>
+                </div>
+
+                <div class="section-actions">
+                    <button type="button" class="btn btn-primary" id="btn-add-piercing">+ Adicionar Estoque</button>
+                    <button type="button" class="btn btn-info" id="btn-popular-piercings">Popular exemplos</button>
+                </div>
+
+                <h3>Estoque</h3>
+                <div class="table-wrapper">
+                    <table>
+                        <thead><tr><th>Nome</th><th>Quantidade</th><th>Preço Venda</th><th>Custo Unitário</th><th>Ações</th></tr></thead>
+                        <tbody id="estoque-piercing-tbody"></tbody>
+                    </table>
+                </div>
+
+                <h3>Registrar Venda</h3>
+                <div class="form-row">
+                    <div class="form-group"><label for="venda-piercing-id">Piercing</label><select id="venda-piercing-id"></select></div>
+                    <div class="form-group"><label for="venda-qtd">Quantidade</label><input type="number" id="venda-qtd" value="1" min="1" step="1"></div>
+                    <div class="form-group"><label for="venda-cliente">Cliente</label><input type="text" id="venda-cliente" placeholder="Cliente (opcional)"></div>
+                </div>
+                <button type="button" class="btn btn-success" id="btn-registrar-venda">Finalizar Venda</button>
+
+                <h3 class="mt-lg">Histórico de Vendas</h3>
+                <div class="table-wrapper">
+                    <table>
+                        <thead><tr><th>Data</th><th>Piercing</th><th>Qtd</th><th>Valor Total</th><th>Cliente</th></tr></thead>
+                        <tbody id="vendas-piercing-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- MATERIAIS -->
+        <section id="materiais" class="section">
+            <div class="card">
+                <h2><i class="fas fa-boxes"></i> Materiais</h2>
+
+                <div class="section-actions">
+                    <button type="button" class="btn btn-primary" id="btn-add-material">+ Adicionar Material</button>
+                    <button type="button" class="btn btn-info" id="btn-popular-materiais">Popular exemplos</button>
+                </div>
+
+                <h3>Estoque</h3>
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr><th>Nome</th><th>Quantidade</th><th>Valor Unitário</th><th>Ações</th></tr>
+                        </thead>
+                        <tbody id="estoque-material-tbody"></tbody>
+                    </table>
+                </div>
+
+                <h3 class="mt-lg">Registrar Uso</h3>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="uso-material-id">Material</label>
+                        <select id="uso-material-id">
+                            <option value="">Selecione um material</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="uso-qtd">Quantidade</label>
+                        <input type="number" id="uso-qtd" value="1" min="1" step="1">
+                    </div>
+                    <div class="form-group">
+                        <label for="uso-obs">Observação</label>
+                        <input type="text" id="uso-obs" placeholder="Ex: Tatuagem no braço do cliente X">
+                    </div>
+                </div>
+                <div class="repasse-preview mb-md">
+                    <strong>Custo total do uso:</strong> <span id="uso-custo-total">R$ 0,00</span>
+                </div>
+                <button type="button" class="btn btn-warning" id="btn-usar-material"><i class="fas fa-tools"></i> Usar Material</button>
+
+                <h3 class="mt-xl">Histórico de Usos</h3>
+                <div class="filters">
+                    <select id="filtro-uso-material" aria-label="Filtrar por material">
+                        <option value="">Todos os materiais</option>
+                    </select>
+                    <input type="date" id="filtro-uso-data-inicio" aria-label="Data inicial">
+                    <input type="date" id="filtro-uso-data-fim" aria-label="Data final">
+                    <button type="button" class="btn btn-info" id="btn-filtrar-usos"><i class="fas fa-filter"></i> Filtrar</button>
+                    <button type="button" class="btn btn-warning" id="btn-limpar-filtros-usos"><i class="fas fa-times"></i> Limpar</button>
+                </div>
+
+                <div class="table-wrapper">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Data</th>
+                                <th>Material</th>
+                                <th>Quantidade</th>
+                                <th>Custo Total</th>
+                                <th>Observação</th>
+                                <th>Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="usos-materiais-tbody">
+                            <tr><td colspan="6">Nenhum uso registrado</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div id="usos-materiais-paginacao" class="paginacao-container"></div>
+            </div>
+        </section>
+
+        <!-- RELATÓRIOS -->
+        <section id="relatorios" class="section">
+            <div class="card">
+                <h2><i class="fas fa-chart-bar"></i> Relatórios Gerenciais</h2>
+                <div class="grid">
+                    <div class="stat"><p>Faturamento por Tatuador</p><div id="faturamento-tatuador" class="stat-detail"></div></div>
+                    <div class="stat"><p>Repasses Thalia (<span id="rel-repasse-percent">70</span>%)</p><div id="relatorio-repasse" class="stat-detail"></div></div>
+                    <div class="stat"><p>Lucro Líquido Estúdio</p><div id="relatorio-lucro-liquido" class="stat-detail"></div></div>
+                </div>
+                <div id="dias-trabalhados-container"></div>
+            </div>
+        </section>
+
+        <!-- BACKUP -->
+        <section id="backup" class="section">
+            <div class="card">
+                <h2><i class="fas fa-database"></i> Backup e Sincronização</h2>
+                <p class="section-subtitle">Gerencie backups locais e sincronize os dados com a nuvem.</p>
+
+                <div class="backup-grid">
+                    <div class="backup-card">
+                        <div class="backup-card-row">
+                            <div class="backup-card-copy">
+                                <h3><i class="fas fa-cloud-upload-alt"></i> Sincronização</h3>
+                                <p>Atualiza os dados locais com as últimas informações do servidor.</p>
+                            </div>
+                            <button type="button" class="btn btn-primary" id="btn-sincronizar">
+                                <i class="fas fa-sync-alt"></i> Sincronizar agora
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="backup-card">
+                        <div class="backup-card-row">
+                            <div class="backup-card-copy">
+                                <h3><i class="fas fa-download"></i> Backup Local</h3>
+                                <p>Exporta todos os dados para um arquivo .json.</p>
+                            </div>
+                            <button type="button" class="btn btn-success" id="btn-exportar-backup">
+                                <i class="fas fa-file-export"></i> Exportar Backup (.json)
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="backup-card">
+                        <div class="backup-card-row">
+                            <div class="backup-card-copy">
+                                <h3><i class="fas fa-upload"></i> Restaurar Backup</h3>
+                                <p>Importa um arquivo de backup (.json) mantendo os vínculos de estoque.</p>
+                            </div>
+                            <div>
+                                <input type="file" id="import-backup" accept=".json" style="display:none">
+                                <button type="button" class="btn btn-warning" id="btn-importar-backup">
+                                    <i class="fas fa-file-import"></i> Importar Backup
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="app-footer">
+        <p><i class="fas fa-code"></i> APP WEB desenvolvido por Fernando Dark usando IA -2026-</p>
+    </footer>
+</div>
+
+<!-- ==================== MODAIS ==================== -->
+<div id="modal-caixa" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-caixa-title">
+    <div class="modal-content">
+        <button type="button" class="close" data-modal="modal-caixa" aria-label="Fechar modal">&times;</button>
+        <h2 id="modal-caixa-title">Lançamento</h2>
+        <form id="form-caixa" class="modal-form">
+            <input type="hidden" id="caixa-id">
+            <div class="form-scrollable">
+                <div class="form-group"><label for="caixa-data">Data</label><input type="date" id="caixa-data" required></div>
+                <div class="form-row">
+                    <div class="form-group"><label for="caixa-saldo-inicial">Saldo Inicial</label><input type="number" id="caixa-saldo-inicial" step="0.01" value="0" readonly></div>
+                    <div class="form-group"><label for="caixa-entradas">Entradas</label><input type="number" id="caixa-entradas" step="0.01" min="0" value="0"></div>
+                    <div class="form-group"><label for="caixa-saidas">Saídas</label><input type="number" id="caixa-saidas" step="0.01" min="0" value="0"></div>
+                </div>
+                <div class="form-group"><label for="caixa-descricao">Descrição</label><input type="text" id="caixa-descricao"></div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="caixa-quantidade">Quantidade</label>
+                        <input type="number" id="caixa-quantidade" step="0.001" min="0" placeholder="Ex: 2.5">
+                    </div>
+                    <div class="form-group">
+                        <label for="caixa-unidade">Unidade</label>
+                        <select id="caixa-unidade">
+                            <option value="">Nenhuma</option>
+                            <option value="kg">Quilograma (kg)</option>
+                            <option value="g">Grama (g)</option>
+                            <option value="un">Unidade (un)</option>
+                            <option value="l">Litro (L)</option>
+                            <option value="ml">Mililitro (mL)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-success" id="btn-salvar-caixa">Salvar</button></div>
+        </form>
+    </div>
+</div>
+
+<!-- MODAL SERVIÇO COM DUAS FORMAS DE PAGAMENTO -->
+<div id="modal-servico" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-servico-title">
+    <div class="modal-content">
+        <button type="button" class="close" data-modal="modal-servico" aria-label="Fechar modal">&times;</button>
+        <h2 id="modal-servico-title">Serviço</h2>
+        <form id="form-servico" class="modal-form">
+            <input type="hidden" id="servico-id">
+            <div class="form-scrollable">
+                <div class="form-group"><label for="servico-data">Data</label><input type="date" id="servico-data" required></div>
+                <div class="form-group"><label for="servico-tatuador">Tatuador</label><select id="servico-tatuador"><option>Fernando Dark</option><option>Thalia</option></select></div>
+                <div class="form-group"><label for="servico-descricao">Descrição</label><input type="text" id="servico-descricao" placeholder="Ex: Tatuagem no braço"></div>
+                <div class="form-group"><label for="servico-cliente">Cliente</label><input type="text" id="servico-cliente" placeholder="Nome do cliente" required></div>
+                <div class="form-group"><label for="servico-tipo">Tipo</label><select id="servico-tipo"><option>Tatuagem</option><option>Piercing</option></select></div>
+
+                <!-- DUPLA FORMA DE PAGAMENTO -->
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="servico-pagamento1">Forma de pagamento 1</label>
+                        <select id="servico-pagamento1">
+                            <option>PIX</option><option>Dinheiro</option><option>Cartão</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="servico-valor1">Valor (R$)</label>
+                        <input type="number" id="servico-valor1" step="0.01" min="0" placeholder="0,00" value="0">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="servico-pagamento2">Forma de pagamento 2 (opcional)</label>
+                        <select id="servico-pagamento2">
+                            <option value="">-- Nenhuma --</option>
+                            <option>PIX</option><option>Dinheiro</option><option>Cartão</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="servico-valor2">Valor (R$)</label>
+                        <input type="number" id="servico-valor2" step="0.01" min="0" placeholder="0,00" value="0">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="servico-valor">Valor Total (calculado)</label>
+                    <input type="number" id="servico-valor" step="0.01" readonly class="input-readonly-bold">
+                </div>
+
+                <div id="repasse-info" class="repasse-preview">
+                    <p><strong>Estúdio (<span id="repasse-percent-label">30</span>%):</strong> <span id="valor-estudio">R$ 0,00</span> <span id="repasse-thalia-note" class="text-warning">(apenas Thalia)</span></p>
+                    <p><strong>Repasse:</strong> <span id="valor-repasse">R$ 0,00</span></p>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-success" id="btn-salvar-servico">Salvar</button></div>
+        </form>
+    </div>
+</div>
+
+<div id="modal-agenda" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-agenda-title">
+    <div class="modal-content">
+        <button type="button" class="close" data-modal="modal-agenda" aria-label="Fechar modal">&times;</button>
+        <h2 id="modal-agenda-title">Agendamento</h2>
+        <form id="form-agenda" class="modal-form">
+            <input type="hidden" id="agenda-id">
+            <div class="form-scrollable">
+                <div class="form-row">
+                    <div class="form-group"><label for="agenda-data">Data</label><input type="date" id="agenda-data" required></div>
+                    <div class="form-group"><label for="agenda-horario">Horário</label><input type="time" id="agenda-horario" required></div>
+                </div>
+                <div class="form-group"><label for="agenda-cliente">Cliente</label><input type="text" id="agenda-cliente" required></div>
+                <div class="form-row">
+                    <div class="form-group"><label for="agenda-tatuador">Tatuador</label><select id="agenda-tatuador"><option>Fernando Dark</option><option>Thalia</option></select></div>
+                    <div class="form-group"><label for="agenda-tipo">Tipo</label><select id="agenda-tipo"><option>Tatuagem</option><option>Piercing</option></select></div>
+                </div>
+                <div class="form-group"><label for="agenda-status">Status</label><select id="agenda-status"><option>Agendado</option><option>Confirmado</option><option>Concluído</option><option>Cancelado</option></select></div>
+                <div class="form-group"><label for="agenda-obs">Observações</label><textarea id="agenda-obs" rows="3"></textarea></div>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-success" id="btn-salvar-agenda">Salvar</button></div>
+        </form>
+    </div>
+</div>
+
+<div id="modal-piercing" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-piercing-title">
+    <div class="modal-content">
+        <button type="button" class="close" data-modal="modal-piercing" aria-label="Fechar modal">&times;</button>
+        <h2 id="modal-piercing-title">Piercing</h2>
+        <form id="form-piercing" class="modal-form">
+            <input type="hidden" id="piercing-id">
+            <div class="form-scrollable">
+                <div class="form-group"><label for="piercing-nome">Nome</label><input type="text" id="piercing-nome" required></div>
+                <div class="form-row">
+                    <div class="form-group"><label for="piercing-qtd">Quantidade</label><input type="number" id="piercing-qtd" min="0" step="1" value="0"></div>
+                    <div class="form-group"><label for="piercing-preco">Preço Venda (R$)</label><input type="number" id="piercing-preco" step="0.01" min="0" value="0"></div>
+                </div>
+                <div class="form-group"><label for="piercing-custo">Valor de Custo (R$)</label><input type="number" id="piercing-custo" step="0.01" min="0" value="0"></div>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-success" id="btn-salvar-piercing">Salvar</button></div>
+        </form>
+    </div>
+</div>
+
+<div id="modal-material" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-material-title">
+    <div class="modal-content">
+        <button type="button" class="close" data-modal="modal-material" aria-label="Fechar modal">&times;</button>
+        <h2 id="modal-material-title">Material</h2>
+        <form id="form-material" class="modal-form">
+            <input type="hidden" id="material-id">
+            <div class="form-scrollable">
+                <div class="form-group"><label for="material-nome">Nome</label><input type="text" id="material-nome" required></div>
+                <div class="form-row">
+                    <div class="form-group"><label for="material-qtd">Quantidade</label><input type="number" id="material-qtd" min="0" step="1" value="0"></div>
+                    <div class="form-group"><label for="material-preco">Valor Unitário (R$)</label><input type="number" id="material-preco" step="0.01" min="0" value="0"></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button type="submit" class="btn btn-success" id="btn-salvar-material">Salvar</button></div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal Configuração Repasse -->
+<div id="modal-config-repasse" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-config-repasse-title">
+    <div class="modal-content">
+        <button type="button" class="close" data-modal="modal-config-repasse" aria-label="Fechar modal">&times;</button>
+        <h2 id="modal-config-repasse-title">Configurar Repasse - Thalia</h2>
+        <form id="form-config-repasse" class="modal-form">
+            <div class="form-scrollable">
+                <div class="form-group">
+                    <label for="config-repasse-estudio">% do Estúdio (sobre serviços da Thalia)</label>
+                    <input type="number" id="config-repasse-estudio" min="0" max="100" step="1" value="30" required>
+                    <small class="text-muted-sm">O repasse será automaticamente 100% - este valor.</small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="submit" class="btn btn-success" id="btn-salvar-config-repasse">Salvar</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
