@@ -128,6 +128,6 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   // Substitua 'tatuagem' pelo nome exato do seu repositório
-  base: '/tattoo/', 
+  base: '/studiotattoo/', 
 })
 });
