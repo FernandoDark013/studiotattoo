@@ -118,6 +118,7 @@ export async function downloadServicoReceiptPdf(
       y,
     );
   }
+  y = drawRow(doc, 'Status:', 'Pagamento realizado', y);
 
   if (isThalia) {
     y += 3;
@@ -127,6 +128,24 @@ export async function downloadServicoReceiptPdf(
     y = drawRow(doc, `Repasse (${100 - pctEstudio}%):`, formatMoney(repasseValor), y);
     y += 4;
   }
+
+  y += 4;
+  const pageWidth = doc.internal.pageSize.getWidth();
+  doc.setFillColor(236, 253, 245);
+  doc.setDrawColor(16, 185, 129);
+  doc.setLineWidth(0.4);
+  doc.roundedRect(20, y, pageWidth - 40, 14, 2.5, 2.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(4, 120, 87);
+  doc.text('PAGAMENTO REALIZADO', pageWidth / 2, y + 6.5, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(6, 95, 70);
+  doc.text(`Valor quitado: ${formatMoney(valorTotal)} em ${dataFormatada}`, pageWidth / 2, y + 11.2, {
+    align: 'center',
+  });
+  y += 18;
 
   drawFooter(
     doc,
