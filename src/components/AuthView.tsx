@@ -9,6 +9,7 @@ import {
 } from '../lib/authInvites';
 import { btnPrimaryCls, btnSecondaryCls, Field, inputCls, StudioMark } from './ui';
 import { ToastType } from '../types/studio';
+import heroAtelierImg from '../assets/images/studio_hero_atelier_1798739798539.jpg';
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'reset';
 
@@ -226,7 +227,7 @@ export function AuthView({
           <div className="h-full w-full bg-gradient-to-br from-zinc-900 via-[#12100C] to-black" />
         ) : (
           <img
-            src="/src/assets/images/studio_hero_atelier_1798739798539.jpg"
+            src={heroAtelierImg}
             alt="Interior minimalista do estúdio de tatuagem DARK013TATTOO com iluminação quente"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
@@ -236,7 +237,7 @@ export function AuthView({
         <div className="absolute inset-0 bg-gradient-to-t from-[#070708]/95 via-[#070708]/35 to-[#070708]/25" />
         <div className="absolute inset-x-0 bottom-0 p-10 xl:p-14">
           <p className="font-mono text-xs tracking-wider text-brass">
-            Tatuagens e Body Piercings · Estúdio · 2026
+            Tatuagens e Body Piercings · Estúdio · {new Date().getFullYear()}
           </p>
           <h2 className="mt-3 max-w-lg font-display text-4xl font-extrabold leading-tight tracking-tight text-white [text-wrap:balance]">
             Precisão artística no estúdio. Controle absoluto no caixa.

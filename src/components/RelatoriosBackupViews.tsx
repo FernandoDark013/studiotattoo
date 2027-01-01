@@ -20,6 +20,7 @@ import {
 } from '../lib/studioStore';
 import { formatCaixaDescricao } from '../lib/studioTools';
 import { btnPrimaryCls, btnSecondaryCls, ConfirmDialog, inputCls } from './ui';
+import inkCraftBannerImg from '../assets/images/studio_ink_craft_1798739798916.jpg';
 
 export function RelatoriosView({
   servicos,
@@ -196,7 +197,7 @@ export function RelatoriosView({
           <div className="absolute inset-0 bg-gradient-to-br from-[#191510] via-surface to-canvas" />
         ) : (
           <img
-            src="/src/assets/images/studio_ink_craft_1798739798916.jpg"
+            src={inkCraftBannerImg}
             alt="Bancada do tatuador com máquina rotativa e decalque em traço fino"
             referrerPolicy="no-referrer"
             onError={() => setBannerImgFailed(true)}

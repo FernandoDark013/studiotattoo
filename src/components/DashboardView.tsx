@@ -28,6 +28,7 @@ import {
   updateStudioExtras,
 } from '../lib/studioStore';
 import { btnPrimaryCls, btnSecondaryCls, inputCls } from './ui';
+import heroAtelierImg from '../assets/images/studio_hero_atelier_1798739798539.jpg';
 
 interface DashboardViewProps {
   servicos: ServicoItem[];
@@ -199,7 +200,7 @@ export function DashboardView({
           <div className="absolute inset-0 bg-gradient-to-br from-[#191510] via-surface to-canvas" />
         ) : (
           <img
-            src="/src/assets/images/studio_hero_atelier_1798739798539.jpg"
+            src={heroAtelierImg}
             alt="Ambiente do estúdio DARK013TATTOO"
             referrerPolicy="no-referrer"
             onError={() => setHeroImgFailed(true)}

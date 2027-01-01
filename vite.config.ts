@@ -5,9 +5,15 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+  // Usa '/studiotattoo/' no build do GitHub Pages / GitHub Actions;
+  // no preview do AI Studio usa '/' para evitar tela branca.
+  const isGitHubPages =
+    command === 'build' &&
+    (process.env.GITHUB_PAGES === 'true' || process.env.GITHUB_ACTIONS === 'true');
+
   return {
-    base: '/studiotattoo/',
+    base: isGitHubPages ? '/studiotattoo/' : '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -15,7 +21,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
         manifest: {
-          id: '/studiotattoo/',
+          id: isGitHubPages ? '/studiotattoo/' : '/',
           name: 'DARK013TATTOO - Gestão Profissional',
           short_name: 'DARK013',
           description:
@@ -23,23 +29,23 @@ export default defineConfig(() => {
           theme_color: '#070708',
           background_color: '#070708',
           display: 'standalone',
-          start_url: '/studiotattoo/',
-          scope: '/studiotattoo/',
+          start_url: isGitHubPages ? '/studiotattoo/' : '/',
+          scope: isGitHubPages ? '/studiotattoo/' : '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: isGitHubPages ? '/studiotattoo/pwa-192x192.png' : '/pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: isGitHubPages ? '/studiotattoo/pwa-512x512.png' : '/pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: isGitHubPages ? '/studiotattoo/pwa-maskable-512x512.png' : '/pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -48,7 +54,7 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,jpg,jpeg,webp,svg,woff,woff2}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

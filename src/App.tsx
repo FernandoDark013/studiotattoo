@@ -601,7 +601,7 @@ export default function App() {
         </main>
 
         <footer className="border-t border-line px-6 py-5 text-center text-xs text-zinc-500">
-          DARK013TATTOO · Gestão de estúdio · 2026
+          DARK013TATTOO · Gestão de estúdio · {new Date().getFullYear()}
         </footer>
       </div>
 

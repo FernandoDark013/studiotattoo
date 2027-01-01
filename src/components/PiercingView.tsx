@@ -38,6 +38,7 @@ import {
   Modal,
   TableSkeleton,
 } from './ui';
+import piercingBannerImg from '../assets/images/studio_piercing_slate_1798739798869.jpg';
 
 interface PiercingViewProps {
   onToast: (message: string, type?: ToastType) => void;
@@ -397,7 +398,7 @@ export function PiercingView({
           <div className="absolute inset-0 bg-gradient-to-br from-[#191510] via-surface to-canvas" />
         ) : (
           <img
-            src="/src/assets/images/studio_piercing_slate_1798739798869.jpg"
+            src={piercingBannerImg}
             alt="Joias de body piercing em titânio e ouro escovado sobre ardósia"
             referrerPolicy="no-referrer"
             onError={() => setBannerImgFailed(true)}
